@@ -25,6 +25,44 @@ class MapRoute(BaseModel):
     coordinates: list[list[float]]
 
 
+class MapOverlayPhoto(BaseModel):
+    media_id: str
+    thumbnail: str | None = None
+    caption: str | None = None
+    date: datetime | None = None
+    trip_name: str | None = None
+    city: str | None = None
+    country: str | None = None
+
+
+class MapStats(BaseModel):
+    countries: int = 0
+    cities: int = 0
+    photos: int = 0
+
+
+class MapOverlay(BaseModel):
+    id: str
+    kind: str
+    label: str
+    subtitle: str | None = None
+    count: int
+    latitude: float
+    longitude: float
+    polygon: list[list[float]] = Field(default_factory=list)
+    bounds: list[list[float]] = Field(default_factory=list)
+    thumbnails: list[str] = Field(default_factory=list)
+    sample_media_id: str | None = None
+    sample_caption: str | None = None
+    sample_date: datetime | None = None
+    sample_trip_name: str | None = None
+    sample_city: str | None = None
+    sample_country: str | None = None
+    photos: list[MapOverlayPhoto] = Field(default_factory=list)
+
+
 class MapResponse(BaseModel):
     points: list[MapPoint]
     routes: list[MapRoute] = Field(default_factory=list)
+    overlays: list[MapOverlay] = Field(default_factory=list)
+    stats: MapStats = Field(default_factory=MapStats)

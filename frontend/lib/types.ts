@@ -110,6 +110,11 @@ export type TimelineMonth = {
   count: number;
 };
 
+export type WordCloudEntry = {
+  word: string;
+  count: number;
+};
+
 export type YearMediaGroup = {
   year: number;
   count: number;
@@ -183,7 +188,41 @@ export type MapRoute = {
   coordinates: [number, number][];
 };
 
+export type MapOverlay = {
+  id: string;
+  kind: "country" | "city" | string;
+  label: string;
+  subtitle?: string | null;
+  count: number;
+  latitude: number;
+  longitude: number;
+  polygon: [number, number][];
+  bounds: [number, number][];
+  thumbnails: string[];
+  sample_media_id?: string | null;
+  sample_caption?: string | null;
+  sample_date?: string | null;
+  sample_trip_name?: string | null;
+  sample_city?: string | null;
+  sample_country?: string | null;
+  photos: {
+    media_id: string;
+    thumbnail?: string | null;
+    caption?: string | null;
+    date?: string | null;
+    trip_name?: string | null;
+    city?: string | null;
+    country?: string | null;
+  }[];
+};
+
 export type MapResponse = {
   points: MapPoint[];
   routes: MapRoute[];
+  overlays: MapOverlay[];
+  stats?: {
+    countries: number;
+    cities: number;
+    photos: number;
+  };
 };

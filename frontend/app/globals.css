@@ -537,6 +537,89 @@ button {
   padding: 0 4px;
 }
 
+.mapPanelActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mapModeToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(26, 28, 30, 0.08);
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 24px rgba(26, 28, 30, 0.08);
+}
+
+.mapThemeToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(26, 28, 30, 0.08);
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 24px rgba(26, 28, 30, 0.08);
+}
+
+.mapModeButton {
+  min-width: 42px;
+  min-height: 42px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1.05rem;
+  transition: background 140ms ease, color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.mapModeButton:hover {
+  color: var(--ink);
+}
+
+.mapModeButton.active {
+  background: linear-gradient(135deg, rgba(240, 180, 76, 0.22), rgba(67, 178, 167, 0.2));
+  color: var(--ink);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.52),
+    0 10px 20px rgba(26, 28, 30, 0.1);
+}
+
+.mapThemeButton {
+  min-width: 42px;
+  min-height: 42px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 140ms ease, color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.mapThemeButton:hover {
+  color: var(--ink);
+}
+
+.mapThemeButton.active {
+  background: linear-gradient(135deg, rgba(240, 180, 76, 0.22), rgba(67, 178, 167, 0.2));
+  color: var(--ink);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.52),
+    0 10px 20px rgba(26, 28, 30, 0.1);
+}
+
+.mapThemeIconSvg {
+  width: 18px;
+  height: 18px;
+}
+
 .panelHeading h2 {
   margin: 6px 0 0;
   font-size: 1.35rem;
@@ -649,14 +732,80 @@ textarea {
 
 .resultsPanel {
   position: relative;
+  align-content: start;
 }
 
 .mapCanvas,
 .mapLoading {
+  position: relative;
   min-height: 680px;
   border-radius: 24px;
   overflow: hidden;
   margin-top: 14px;
+}
+
+.mapCanvas.markersMode {
+  background: linear-gradient(180deg, rgba(238, 233, 223, 0.96), rgba(225, 217, 204, 0.96));
+}
+
+.mapCanvas.markersMode.dayTheme {
+  background: linear-gradient(180deg, rgba(238, 233, 223, 0.96), rgba(225, 217, 204, 0.96));
+}
+
+.mapCanvas.markersMode.nightTheme {
+  background:
+    radial-gradient(circle at 20% 18%, rgba(232, 201, 122, 0.08), transparent 22%),
+    radial-gradient(circle at 82% 16%, rgba(122, 184, 232, 0.08), transparent 18%),
+    linear-gradient(180deg, #101010 0%, #181818 48%, #101010 100%);
+}
+
+.mapCanvas.markersMode.nightTheme .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(182deg) saturate(0.42) brightness(0.74) contrast(0.92);
+}
+
+.mapCanvas.markersMode.nightTheme .leaflet-control-zoom a {
+  background: rgba(24, 24, 24, 0.9);
+  color: rgba(245, 240, 232, 0.82);
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.mapCanvas.markersMode.nightTheme .leaflet-popup-content-wrapper,
+.mapCanvas.markersMode.nightTheme .leaflet-popup-tip {
+  background: rgba(20, 20, 20, 0.94);
+  color: rgba(245, 240, 232, 0.92);
+}
+
+.mapCanvas.fillsMode {
+  background:
+    radial-gradient(circle at 20% 18%, rgba(232, 201, 122, 0.08), transparent 22%),
+    radial-gradient(circle at 82% 16%, rgba(122, 184, 232, 0.08), transparent 18%),
+    linear-gradient(180deg, #121212 0%, #181818 48%, #101010 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 24px 56px rgba(3, 3, 3, 0.32);
+}
+
+.mapCanvas.fillsMode::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(0deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.03)),
+    radial-gradient(circle at 20% 18%, rgba(255, 255, 255, 0.05) 0 1px, transparent 1px 100%),
+    radial-gradient(circle at 76% 28%, rgba(70, 56, 34, 0.05) 0 1px, transparent 1px 100%);
+  background-size: auto, 18px 18px, 22px 22px;
+  mix-blend-mode: soft-light;
+  pointer-events: none;
+  z-index: 401;
+}
+
+.mapCanvas.fillsMode .leaflet-control-container,
+.mapCanvas.fillsMode .leaflet-attribution-control {
+  display: none;
+}
+
+.mapCanvas.fillsMode .leaflet-overlay-pane svg {
+  overflow: visible;
 }
 
 .mapLoading {
@@ -689,6 +838,1387 @@ textarea {
   margin-top: 8px;
   color: var(--muted);
   font-size: 0.82rem;
+}
+
+.mapPhotoFillPath {
+  filter:
+    drop-shadow(0 10px 16px rgba(0, 0, 0, 0.32))
+    drop-shadow(0 0 0 rgba(255, 255, 255, 0.06));
+  transition: filter 180ms ease;
+}
+
+.mapPhotoFillPathActive {
+  filter:
+    drop-shadow(0 16px 26px rgba(0, 0, 0, 0.42))
+    drop-shadow(0 0 20px rgba(232, 201, 122, 0.08));
+}
+
+.mapFillTooltip {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.mapFillTooltipBody {
+  display: grid;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.74);
+  background: rgba(15, 22, 19, 0.78);
+  color: rgba(255, 252, 245, 0.98);
+  text-align: center;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 16px 34px rgba(6, 10, 8, 0.22);
+}
+
+.mapFillTooltipBody strong {
+  font-size: 0.96rem;
+  letter-spacing: 0.01em;
+}
+
+.mapFillTooltipBody span,
+.mapFillTooltipBody small {
+  color: rgba(255, 247, 231, 0.82);
+  font-size: 0.75rem;
+}
+
+.mapFillMarkerIcon {
+  background: transparent;
+  border: 0;
+}
+
+.mapFillMarker {
+  display: grid;
+  gap: 2px;
+  min-width: 128px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  color: #fff8ef;
+  background:
+    linear-gradient(180deg, rgba(16, 22, 18, 0.84), rgba(16, 22, 18, 0.68)),
+    radial-gradient(circle at top right, rgba(240, 180, 76, 0.24), transparent 48%);
+  box-shadow: 0 18px 40px rgba(8, 12, 10, 0.24);
+  transform: translate(-50%, -50%);
+  backdrop-filter: blur(14px);
+  text-align: center;
+  pointer-events: auto;
+}
+
+.mapFillMarker.country {
+  min-width: 144px;
+}
+
+.mapFillMarker strong {
+  font-size: 0.98rem;
+  line-height: 1.1;
+}
+
+.mapFillMarker span,
+.mapFillMarker small {
+  color: rgba(255, 244, 223, 0.82);
+  font-size: 0.74rem;
+  line-height: 1.15;
+}
+
+.atlasMapShell {
+  display: grid;
+  gap: 18px;
+  margin-top: 14px;
+  padding: 22px;
+  border-radius: 24px;
+  background:
+    radial-gradient(circle at top left, rgba(232, 201, 122, 0.08), transparent 24%),
+    radial-gradient(circle at top right, rgba(122, 184, 232, 0.08), transparent 18%),
+    linear-gradient(180deg, #101010 0%, #181818 56%, #101010 100%);
+  color: #f5f0e8;
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 28px 56px rgba(0, 0, 0, 0.28);
+}
+
+.mapPanel.atlasPanel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 10px;
+  height: calc(100svh - 96px);
+  min-height: calc(100svh - 96px);
+  max-height: calc(100svh - 96px);
+  padding: 14px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at top left, rgba(232, 201, 122, 0.08), transparent 24%),
+    radial-gradient(circle at top right, rgba(122, 184, 232, 0.08), transparent 18%),
+    linear-gradient(180deg, #101010 0%, #181818 56%, #101010 100%);
+  color: #f5f0e8;
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 28px 56px rgba(0, 0, 0, 0.28);
+}
+
+.mapPanel.atlasPanel.dayTheme {
+  background:
+    radial-gradient(circle at top left, rgba(219, 181, 92, 0.14), transparent 28%),
+    radial-gradient(circle at top right, rgba(110, 164, 212, 0.12), transparent 20%),
+    linear-gradient(180deg, #efe6d9 0%, #e7ddcf 56%, #ddd2c3 100%);
+  color: #2d2218;
+  border-color: rgba(109, 81, 50, 0.12);
+  box-shadow: 0 26px 56px rgba(103, 79, 54, 0.16);
+}
+
+.mapPanel.atlasPanel .panelHeading {
+  margin-bottom: 0;
+  padding: 0 4px;
+  align-items: center;
+  min-height: 42px;
+  gap: 12px;
+}
+
+.mapPanel.atlasPanel .atlasMapShell {
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  margin-top: 0;
+  gap: 8px;
+  padding: 0;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  overflow: hidden;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+.atlasMapHeader {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.mapPanel.atlasPanel .atlasMapHeader {
+  display: none !important;
+}
+
+.mapPanel.atlasPanel .panelHeading p,
+.mapPanel.atlasPanel .eyebrow {
+  color: rgba(245, 240, 232, 0.56);
+  font-size: 0.62rem;
+  letter-spacing: 0.16em;
+}
+
+.mapPanel.atlasPanel.dayTheme .panelHeading p,
+.mapPanel.atlasPanel.dayTheme .eyebrow {
+  color: rgba(65, 48, 32, 0.58);
+}
+
+.mapPanel.atlasPanel .panelHeading h2 {
+  color: #f5f0e8;
+  margin-top: 2px;
+  font-size: 0.82rem;
+  letter-spacing: -0.02em;
+}
+
+.mapPanel.atlasPanel.dayTheme .panelHeading h2 {
+  color: #2d2218;
+}
+
+.mapPanel.atlasPanel .mapPanelActions p {
+  color: rgba(245, 240, 232, 0.74);
+  margin: 0;
+  font-size: 0.72rem;
+}
+
+.mapPanel.atlasPanel.dayTheme .mapPanelActions p {
+  color: rgba(65, 48, 32, 0.74);
+}
+
+.mapPanel.atlasPanel .mapModeToggle {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(24, 24, 24, 0.9);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.22);
+  padding: 3px;
+}
+
+.mapPanel.atlasPanel .mapThemeToggle {
+  padding: 3px;
+}
+
+.mapPanel.atlasPanel.nightTheme .mapThemeToggle,
+.mapPanel.atlasPanel.nightTheme .mapModeToggle {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(24, 24, 24, 0.9);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.22);
+}
+
+.mapPanel.atlasPanel.dayTheme .mapThemeToggle,
+.mapPanel.atlasPanel.dayTheme .mapModeToggle {
+  border-color: rgba(109, 81, 50, 0.12);
+  background: rgba(255, 249, 240, 0.88);
+  box-shadow: 0 14px 30px rgba(103, 79, 54, 0.12);
+}
+
+.mapPanel.atlasPanel .mapModeButton {
+  color: rgba(245, 240, 232, 0.6);
+  min-width: 34px;
+  min-height: 34px;
+  font-size: 0.92rem;
+}
+
+.mapPanel.atlasPanel .mapModeButton:hover {
+  color: #f5f0e8;
+}
+
+.mapPanel.atlasPanel.dayTheme .mapModeButton,
+.mapPanel.atlasPanel.dayTheme .mapThemeButton {
+  color: rgba(65, 48, 32, 0.58);
+}
+
+.mapPanel.atlasPanel.dayTheme .mapModeButton:hover,
+.mapPanel.atlasPanel.dayTheme .mapThemeButton:hover {
+  color: #2d2218;
+}
+
+.mapPanel.atlasPanel .mapModeButton.active {
+  color: #f5f0e8;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 10px 20px rgba(0, 0, 0, 0.22);
+}
+
+.mapPanel.atlasPanel .mapThemeButton.active {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 10px 20px rgba(0, 0, 0, 0.22);
+}
+
+.mapPanel.atlasPanel.dayTheme .mapModeButton.active,
+.mapPanel.atlasPanel.dayTheme .mapThemeButton.active {
+  color: #2d2218;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.56),
+    0 10px 20px rgba(103, 79, 54, 0.12);
+}
+
+.atlasMapEyebrow,
+.atlasStat span,
+.atlasSidebarSectionTitle {
+  margin: 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(245, 240, 232, 0.48);
+}
+
+.atlasMapTitle {
+  margin: 4px 0 8px;
+  font-family: "Iowan Old Style", Georgia, serif;
+  font-size: clamp(2rem, 3.2vw, 3rem);
+  line-height: 0.96;
+  letter-spacing: -0.04em;
+}
+
+.atlasMapSubtitle {
+  margin: 0;
+  max-width: 42rem;
+  color: rgba(245, 240, 232, 0.68);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+
+.atlasStatsBar {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+  padding-bottom: 18px;
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.08);
+}
+
+.atlasStat {
+  display: grid;
+  gap: 4px;
+}
+
+.atlasStat strong {
+  font-family: "Iowan Old Style", Georgia, serif;
+  font-size: 1.9rem;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  color: #e8c97a;
+}
+
+.mapPanel.atlasPanel .atlasStatsBar {
+  padding-inline: 4px;
+  gap: 18px;
+  padding-bottom: 8px;
+}
+
+.mapPanel.atlasPanel.dayTheme .atlasStatsBar {
+  border-bottom-color: rgba(109, 81, 50, 0.12);
+}
+
+.mapPanel.atlasPanel .atlasStat strong {
+  font-size: 1.35rem;
+}
+
+.mapPanel.atlasPanel .atlasStat {
+  gap: 2px;
+}
+
+.mapPanel.atlasPanel .atlasStat span {
+  font-size: 0.62rem;
+}
+
+.mapPanel.atlasPanel.dayTheme .atlasStat strong {
+  color: #8f6a36;
+}
+
+.mapPanel.atlasPanel.dayTheme .atlasStat span {
+  color: rgba(65, 48, 32, 0.56);
+}
+
+.atlasMapStage {
+  position: relative;
+  min-height: 720px;
+  border-radius: 22px;
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  background: #141414;
+}
+
+.mapPanel.atlasPanel .atlasMapStage {
+  min-height: 0;
+  height: 100%;
+  border-radius: 26px;
+}
+
+.atlasMapStage.dayTheme {
+  border-color: rgba(109, 81, 50, 0.12);
+  background: #efe6d9;
+}
+
+.atlasMapCanvas {
+  min-height: 720px;
+  margin-top: 0;
+  border-radius: 0;
+}
+
+.mapPanel.atlasPanel .atlasMapCanvas {
+  min-height: 0;
+  height: 100%;
+}
+
+.atlasNavOverlay {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 610;
+  display: grid;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.atlasZoomPad,
+.atlasPanPad {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 12, 14, 0.28);
+  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.26);
+  backdrop-filter: blur(14px);
+  pointer-events: auto;
+}
+
+.atlasZoomPad {
+  justify-items: center;
+}
+
+.atlasPanPad {
+  grid-template-columns: repeat(3, auto);
+  grid-template-areas:
+    ". up ."
+    "left . right"
+    ". down .";
+  justify-items: center;
+  align-items: center;
+}
+
+.atlasPanUp {
+  grid-area: up;
+}
+
+.atlasPanLeft {
+  grid-area: left;
+}
+
+.atlasPanRight {
+  grid-area: right;
+}
+
+.atlasPanDown {
+  grid-area: down;
+}
+
+.atlasNavButton {
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(18, 20, 22, 0.42);
+  color: rgba(245, 240, 232, 0.94);
+  font-size: 1.25rem;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.atlasNavButton:hover,
+.atlasNavButton:focus-visible {
+  background: rgba(24, 27, 30, 0.6);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.28);
+}
+
+.atlasMapStage.dayTheme .atlasZoomPad,
+.atlasMapStage.dayTheme .atlasPanPad {
+  border-color: rgba(109, 81, 50, 0.18);
+  background: rgba(255, 247, 236, 0.5);
+  box-shadow: 0 16px 28px rgba(103, 79, 54, 0.16);
+}
+
+.atlasMapStage.dayTheme .atlasNavButton {
+  border-color: rgba(109, 81, 50, 0.22);
+  background: rgba(255, 250, 242, 0.7);
+  color: rgba(45, 34, 24, 0.9);
+}
+
+.atlasMapStage.dayTheme .atlasNavButton:hover,
+.atlasMapStage.dayTheme .atlasNavButton:focus-visible {
+  background: rgba(255, 252, 246, 0.92);
+  box-shadow: 0 8px 16px rgba(103, 79, 54, 0.18);
+}
+
+.mapCanvas.fillsMode.dayTheme {
+  background:
+    radial-gradient(circle at 20% 18%, rgba(219, 181, 92, 0.14), transparent 22%),
+    radial-gradient(circle at 82% 16%, rgba(110, 164, 212, 0.12), transparent 18%),
+    linear-gradient(180deg, #efe6d9 0%, #e7ddcf 48%, #ddd2c3 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 24px 56px rgba(103, 79, 54, 0.12);
+}
+
+.mapCanvas.fillsMode.dayTheme::before {
+  background:
+    linear-gradient(0deg, rgba(77, 56, 36, 0.03), rgba(77, 56, 36, 0.03)),
+    radial-gradient(circle at 20% 18%, rgba(130, 97, 54, 0.06) 0 1px, transparent 1px 100%),
+    radial-gradient(circle at 76% 28%, rgba(235, 228, 218, 0.28) 0 1px, transparent 1px 100%);
+}
+
+.mapPanel.atlasPanel .atlasRotationStrip {
+  margin-inline: 4px;
+  padding: 8px 10px;
+}
+
+.mapPanel.atlasPanel .atlasRotationIndicator,
+.mapPanel.atlasPanel .atlasRotationCountdown {
+  font-size: 0.7rem;
+}
+
+.mapPanel.atlasPanel .atlasRotationPill {
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: 0.78rem;
+}
+
+.atlasTooltip {
+  position: fixed;
+  z-index: 650;
+  display: grid;
+  gap: 4px;
+  min-width: 220px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(20, 20, 20, 0.95);
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  color: #f5f0e8;
+  pointer-events: none;
+  box-shadow: 0 18px 36px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(8px);
+}
+
+.atlasTooltip.dayTheme {
+  background: rgba(255, 249, 240, 0.94);
+  border-color: rgba(109, 81, 50, 0.12);
+  color: #2d2218;
+  box-shadow: 0 18px 36px rgba(103, 79, 54, 0.14);
+}
+
+.atlasTooltip strong,
+.atlasSidebarTitle {
+  font-family: "Iowan Old Style", Georgia, serif;
+  letter-spacing: -0.02em;
+}
+
+.atlasTooltip strong {
+  font-size: 1rem;
+}
+
+.atlasTooltip span {
+  color: #e8c97a;
+  font-size: 0.78rem;
+}
+
+.atlasTooltip.dayTheme span,
+.atlasSidebar.dayTheme .atlasSidebarLocation {
+  color: #8f6a36;
+}
+
+.atlasTooltip small,
+.atlasTooltip em,
+.atlasSidebarDate,
+.atlasSidebarHelper {
+  font-size: 0.72rem;
+  color: rgba(245, 240, 232, 0.62);
+}
+
+.atlasTooltip em {
+  font-style: normal;
+  padding-top: 6px;
+  border-top: 0.5px solid rgba(255, 255, 255, 0.08);
+}
+
+.atlasTooltip.dayTheme small,
+.atlasTooltip.dayTheme em,
+.atlasSidebar.dayTheme .atlasSidebarDate,
+.atlasSidebar.dayTheme .atlasSidebarHelper {
+  color: rgba(65, 48, 32, 0.7);
+}
+
+.atlasTooltip.dayTheme em {
+  border-top-color: rgba(109, 81, 50, 0.12);
+}
+
+.atlasSidebarScrim {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: rgba(0, 0, 0, 0.42);
+  z-index: 610;
+}
+
+.atlasSidebar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 620;
+  display: grid;
+  gap: 10px;
+  width: min(400px, 100%);
+  height: 100%;
+  padding: 22px;
+  background: rgba(18, 18, 18, 0.97);
+  border-left: 0.5px solid rgba(255, 255, 255, 0.08);
+  box-shadow: -18px 0 40px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(18px);
+  overflow-y: auto;
+}
+
+.atlasSidebar.dayTheme {
+  background: rgba(246, 239, 229, 0.97);
+  border-left-color: rgba(109, 81, 50, 0.12);
+  box-shadow: -18px 0 40px rgba(103, 79, 54, 0.14);
+  color: #2d2218;
+}
+
+.atlasSidebarClose {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  background: rgba(34, 34, 34, 0.92);
+  color: rgba(245, 240, 232, 0.72);
+}
+
+.atlasSidebar.dayTheme .atlasSidebarClose {
+  border-color: rgba(109, 81, 50, 0.12);
+  background: rgba(255, 249, 240, 0.9);
+  color: rgba(65, 48, 32, 0.74);
+}
+
+.atlasSidebarHero {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0f0f0f;
+  margin-top: 12px;
+}
+
+.atlasSidebar.dayTheme .atlasSidebarHero,
+.atlasSidebar.dayTheme .atlasSidebarGridItem {
+  background: #eadfcc;
+}
+
+.atlasSidebarHero img,
+.atlasSidebarGridItem img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.atlasSidebarTitle {
+  margin: 0;
+  font-size: 1.7rem;
+  line-height: 1.05;
+}
+
+.atlasSidebarLocation {
+  margin: 0;
+  font-size: 0.82rem;
+  color: #e8c97a;
+}
+
+.atlasSidebarDate {
+  margin: 0 0 6px;
+}
+
+.atlasSidebarSectionTitle {
+  margin-top: 8px;
+}
+
+.atlasSidebarGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.atlasSidebarGridItem {
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #101010;
+}
+
+.atlasSidebarGridItem:hover,
+.atlasSidebarGridItem:focus-visible {
+  border-color: #e8c97a;
+}
+
+.atlasSidebar.dayTheme .atlasSidebarGridItem:hover,
+.atlasSidebar.dayTheme .atlasSidebarGridItem:focus-visible {
+  border-color: #8f6a36;
+}
+
+.atlasRotationStrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 0.5px solid rgba(255, 255, 255, 0.08);
+  background: rgba(34, 34, 34, 0.92);
+  color: rgba(245, 240, 232, 0.64);
+}
+
+.atlasRotationStrip.dayTheme {
+  border-color: rgba(109, 81, 50, 0.12);
+  background: rgba(255, 249, 240, 0.88);
+  color: rgba(65, 48, 32, 0.68);
+}
+
+.atlasRotationIndicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+.atlasRotationPulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #e8c97a;
+  box-shadow: 0 0 0 0 rgba(232, 201, 122, 0.4);
+  animation: atlasPulse 2s infinite;
+}
+
+.atlasRotationPulse.paused {
+  background: rgba(245, 240, 232, 0.28);
+  animation: none;
+}
+
+.atlasRotationCountdown {
+  font-size: 0.78rem;
+  color: rgba(245, 240, 232, 0.72);
+}
+
+.atlasRotationStrip.dayTheme .atlasRotationCountdown {
+  color: rgba(65, 48, 32, 0.72);
+}
+
+.atlasRotationPill {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0.5px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(24, 24, 24, 0.92);
+  color: rgba(245, 240, 232, 0.68);
+}
+
+.atlasRotationPill.dayTheme {
+  border-color: rgba(109, 81, 50, 0.12);
+  background: rgba(255, 249, 240, 0.92);
+  color: rgba(65, 48, 32, 0.72);
+}
+
+.atlasRotationPill.active {
+  color: #e8c97a;
+  border-color: rgba(232, 201, 122, 0.52);
+}
+
+.atlasRotationPill.dayTheme.active {
+  color: #8f6a36;
+  border-color: rgba(143, 106, 54, 0.42);
+}
+@keyframes atlasPulse {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 rgba(232, 201, 122, 0.4);
+  }
+  50% {
+    opacity: 0.42;
+    box-shadow: 0 0 0 8px rgba(232, 201, 122, 0);
+  }
+}
+
+.globeMapShell {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 24px;
+  color: #f5f8f8;
+  background: #010404;
+  border: 1px solid rgba(136, 235, 225, 0.12);
+  box-shadow: inset 0 0 70px rgba(27, 103, 101, 0.08);
+}
+
+.globeHud {
+  position: absolute;
+  inset: 0 0 auto 0;
+  z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 22px 26px;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0, 4, 4, 0.94), rgba(0, 4, 4, 0));
+}
+
+.globeEyebrow {
+  margin: 0 0 4px;
+  color: rgba(151, 235, 227, 0.66);
+  font: 600 0.64rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.globeHud h3 {
+  margin: 0;
+  font: 500 clamp(1.15rem, 2vw, 1.8rem)/1.1 "Iowan Old Style", Georgia, serif;
+  letter-spacing: -0.025em;
+}
+
+.globeStats {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  color: rgba(222, 239, 237, 0.62);
+  font: 500 0.66rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.globeStats span {
+  display: grid;
+  gap: 2px;
+  text-align: right;
+}
+
+.globeStats strong {
+  color: #f7ffff;
+  font-size: 1.05rem;
+  letter-spacing: -0.02em;
+}
+
+.globeStage {
+  position: relative;
+  grid-row: 1 / -1;
+  min-height: 440px;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  background:
+    radial-gradient(circle at 50% 52%, rgba(22, 105, 102, 0.12), transparent 42%),
+    radial-gradient(circle at 12% 82%, rgba(255, 36, 31, 0.05), transparent 25%),
+    #010404;
+}
+
+.globeStage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0.22;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgba(167, 236, 230, 0.38) 0 0.65px, transparent 0.85px);
+  background-size: 19px 19px;
+  mask-image: linear-gradient(180deg, transparent, #000 18%, #000 82%, transparent);
+}
+
+.globeCanvas {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+.globeCanvas:active {
+  cursor: grabbing;
+}
+
+.globeTourCard {
+  position: absolute;
+  left: clamp(28px, 3vw, 58px);
+  bottom: 92px;
+  z-index: 24;
+  width: min(820px, calc(100% - 80px));
+  max-height: calc(100% - 96px);
+  padding: clamp(22px, 2vw, 34px);
+  overflow: hidden;
+  border: 0;
+  border-radius: 30px;
+  color: #f6fbfa;
+  background: transparent;
+  box-shadow: none;
+  animation: globeTourCardIn 650ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.globeTourCard > :not(.globeTourBackdrop) {
+  position: relative;
+  z-index: 2;
+}
+
+.globeTourBackdrop {
+  position: absolute;
+  inset: -34px;
+  z-index: 0;
+  opacity: 0.18;
+  background-position: center;
+  background-size: cover;
+  filter: blur(36px) saturate(1.1);
+  transform: scale(1.18);
+  pointer-events: none;
+  -webkit-mask-image: radial-gradient(ellipse at center, #000 18%, rgba(0, 0, 0, 0.56) 52%, transparent 82%);
+  mask-image: radial-gradient(ellipse at center, #000 18%, rgba(0, 0, 0, 0.56) 52%, transparent 82%);
+}
+
+.globeTourCard::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at 48% 50%,
+    rgba(1, 10, 12, 0.56) 0%,
+    rgba(1, 10, 12, 0.42) 54%,
+    rgba(1, 10, 12, 0.12) 78%,
+    transparent 100%
+  );
+}
+
+@keyframes globeTourCardIn {
+  from { opacity: 0; transform: translate3d(-18px, 16px, 0) scale(0.97); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+.globeTourCard.cityLeaving {
+  pointer-events: none;
+  animation: globeTourCardOut 650ms cubic-bezier(0.55, 0, 1, 0.45) forwards;
+}
+
+@keyframes globeTourCardOut {
+  from { opacity: 1; filter: blur(0); transform: translate3d(0, 0, 0) scale(1); }
+  to { opacity: 0; filter: blur(9px); transform: translate3d(-20px, 8px, 0) scale(0.965); }
+}
+
+.globeTourProgress {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  color: rgba(164, 225, 219, 0.58);
+  font: 600 0.68rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+
+.globeTourProgress.galleryProgress {
+  justify-content: space-between;
+}
+
+.globeTourProgress em {
+  color: #ff6b60;
+  font-style: normal;
+}
+
+.globeTourCard h4 {
+  margin: 14px 0 4px;
+  font: 500 clamp(1.6rem, 2.15vw, 2.8rem)/1.04 "Iowan Old Style", Georgia, serif;
+  letter-spacing: -0.025em;
+}
+
+.globeTourCard > p {
+  margin: 0 0 14px;
+  color: rgba(206, 232, 229, 0.58);
+  font: 500 0.9rem/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.globeTourMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.globeTourMeta > strong {
+  color: #ff7469;
+  font: 600 0.9rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.globeTourPhotos {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  place-items: center;
+  gap: clamp(4px, 0.6vw, 10px);
+  height: clamp(350px, 50vh, 600px);
+  margin: 10px 0 12px;
+  padding: 0;
+  overflow: visible;
+  border-radius: 24px;
+  background: transparent;
+}
+
+.globeTourPhotoSlot {
+  --photo-tilt: -1deg;
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transform: translate3d(-8px, 10px, 0) scale(0.965);
+  transition: opacity 980ms ease, transform 980ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.globeTourPhotoSlot.loaded {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.globeTourCard.cityLeaving .globeTourPhotoSlot {
+  opacity: 0;
+  transform: translate3d(-10px, 6px, 0) scale(0.97);
+  transition-delay: 0ms !important;
+  transition-duration: 440ms;
+}
+
+.globeTourPhotos img {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+  border-radius: 15px;
+  background: transparent;
+  filter: drop-shadow(0 16px 18px rgba(0, 0, 0, 0.4)) drop-shadow(0 2px 5px rgba(86, 223, 208, 0.14));
+  transform: translate3d(0, 0, 0) rotate(var(--photo-tilt));
+  animation: globePhotoFloat 6.8s ease-in-out infinite;
+}
+
+.globeTourPhotoSlot:nth-child(2) { --photo-tilt: 1.2deg; }
+.globeTourPhotoSlot:nth-child(3) { --photo-tilt: 0.6deg; }
+.globeTourPhotoSlot:nth-child(4) { --photo-tilt: -1.4deg; }
+.globeTourPhotoSlot:nth-child(2) img { animation-delay: -1.7s; }
+.globeTourPhotoSlot:nth-child(3) img { animation-delay: -3.5s; }
+.globeTourPhotoSlot:nth-child(4) img { animation-delay: -5.1s; }
+
+.globeTourPhotoSlot:only-child {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  max-width: 88%;
+  height: 92%;
+  max-height: 390px;
+}
+
+@keyframes globePhotoFloat {
+  0%, 100% { transform: translate3d(0, 2px, 0) rotate(var(--photo-tilt)); }
+  50% { transform: translate3d(0, -7px, 0) rotate(var(--photo-tilt)); }
+}
+
+.globeTourExploreButton,
+.globeTourBackButton {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  padding: 0;
+  border: 1px solid rgba(255, 105, 92, 0.34);
+  border-radius: 50%;
+  color: #fff4ef;
+  background: rgba(52, 18, 18, 0.48);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+}
+
+.globeTourExploreButton svg,
+.globeTourBackButton svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.globeTourExploreButton:hover,
+.globeTourExploreButton:focus-visible,
+.globeTourBackButton:hover,
+.globeTourBackButton:focus-visible {
+  background: rgba(255, 48, 38, 0.25);
+  border-color: rgba(255, 105, 92, 0.62);
+}
+
+.globeTourCard.galleryOpen {
+  top: clamp(78px, 6vh, 112px);
+  bottom: 92px;
+  width: min(1480px, calc(72vw - 48px));
+  height: auto;
+  max-height: none;
+  padding: clamp(20px, 1.7vw, 30px);
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(110deg, rgba(2, 13, 15, 0.72), rgba(2, 13, 15, 0.28) 74%, transparent);
+}
+
+.globeTourCard.galleryOpen::after {
+  background: linear-gradient(90deg, rgba(1, 10, 12, 0.7), rgba(1, 10, 12, 0.28) 76%, transparent);
+}
+
+.globeCityGallery {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: clamp(190px, 24vh, 300px);
+  align-content: start;
+  gap: clamp(7px, 0.7vw, 12px);
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  margin-top: 16px;
+  padding: 2px 10px 20px 2px;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 105, 92, 0.5) transparent;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 92%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 92%, transparent 100%);
+}
+
+.globeCityGalleryItem {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid rgba(161, 231, 224, 0.12);
+  border-radius: 16px;
+  opacity: 0;
+  background: rgba(4, 16, 18, 0.72);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.3);
+  transform: translate3d(0, 14px, 0) scale(0.96);
+  transition: opacity 850ms ease, transform 850ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms ease;
+  contain: layout paint;
+}
+
+.globeCityGalleryItem.loaded {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.globeCityGalleryItem:hover,
+.globeCityGalleryItem:focus-visible {
+  border-color: rgba(255, 105, 92, 0.72);
+}
+
+.globeCityGalleryItem img {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.globePhotoDate {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 6px 9px;
+  border: 1px solid rgba(225, 248, 245, 0.18);
+  border-radius: 999px;
+  color: rgba(250, 255, 254, 0.94);
+  background: rgba(2, 12, 14, 0.68);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 5px 15px rgba(0, 0, 0, 0.25);
+  font: 600 0.62rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.025em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.globeCityGalleryEmpty {
+  grid-column: 1 / -1;
+  color: rgba(214, 235, 232, 0.62);
+}
+
+.globeLegend {
+  position: absolute;
+  left: 22px;
+  bottom: 22px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  border: 1px solid rgba(150, 235, 226, 0.12);
+  border-radius: 999px;
+  color: rgba(219, 240, 237, 0.56);
+  background: rgba(2, 9, 10, 0.7);
+  backdrop-filter: blur(12px);
+  font: 500 0.63rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+}
+
+.globeLegendDot {
+  display: inline-block;
+  border-radius: 50%;
+  background: #ff2b24;
+  box-shadow: 0 0 12px rgba(255, 43, 36, 0.78);
+}
+
+.globeLegendDot.small { width: 5px; height: 5px; }
+.globeLegendDot.medium { width: 9px; height: 9px; }
+.globeLegendDot.large { width: 14px; height: 14px; }
+
+.globeControls {
+  position: absolute;
+  left: 50%;
+  bottom: 22px;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid rgba(150, 235, 226, 0.14);
+  border-radius: 999px;
+  background: rgba(2, 9, 10, 0.72);
+  backdrop-filter: blur(14px);
+  transform: translateX(-50%);
+}
+
+.globeControls button {
+  flex: 0 0 auto;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(229, 246, 243, 0.78);
+  font: 600 0.72rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: nowrap;
+}
+
+.globeControls button:hover,
+.globeControls button:focus-visible,
+.globeControls button.active {
+  color: #fff;
+  background: rgba(255, 43, 36, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(255, 66, 55, 0.32);
+}
+
+.globeControls span {
+  flex: 0 0 auto;
+  min-width: 42px;
+  color: rgba(175, 225, 221, 0.56);
+  font: 500 0.62rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-align: center;
+}
+
+.globeHint {
+  position: absolute;
+  left: 50%;
+  bottom: 72px;
+  z-index: 20;
+  margin: 0;
+  transform: translateX(-50%);
+  color: rgba(199, 229, 226, 0.42);
+  font: 500 0.64rem/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.globeTooltip {
+  position: absolute;
+  z-index: 40;
+  display: grid;
+  gap: 4px;
+  min-width: 180px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 84, 72, 0.32);
+  border-radius: 9px;
+  color: #fff;
+  background: rgba(5, 9, 10, 0.94);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.44), 0 0 20px rgba(255, 43, 36, 0.1);
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+}
+
+.globeTooltip strong {
+  font: 600 0.86rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.globeTooltip span,
+.globeTooltip em {
+  color: rgba(214, 235, 232, 0.62);
+  font: 500 0.68rem/1.25 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-style: normal;
+}
+
+.globeTooltip em {
+  color: #ff6258;
+}
+
+.globeSidebar {
+  color: #f4fafa;
+  background:
+    linear-gradient(180deg, rgba(10, 19, 20, 0.98), rgba(2, 7, 8, 0.98));
+  border-left-color: rgba(139, 237, 226, 0.16);
+}
+
+.globeSidebar .atlasSidebarGridItem {
+  background: #071012;
+}
+
+.globeSidebar .atlasSidebarGridItem:hover,
+.globeSidebar .atlasSidebarGridItem:focus-visible {
+  border-color: #ff342c;
+  box-shadow: 0 0 16px rgba(255, 43, 36, 0.22);
+}
+
+.tvGeoMapPanel .globeMapShell {
+  border-radius: 21px;
+}
+
+.tvGeoMapPanel .globeStage {
+  min-height: 0;
+}
+
+@media (max-width: 760px) {
+  .globeHud {
+    padding: 16px;
+  }
+
+  .globeStats {
+    gap: 9px;
+  }
+
+  .globeStats span {
+    font-size: 0.52rem;
+  }
+
+  .globeStats strong {
+    font-size: 0.82rem;
+  }
+
+  .globeHint {
+    display: none;
+  }
+
+  .globeLegend {
+    left: 12px;
+    bottom: 12px;
+  }
+
+  .globeControls {
+    left: auto;
+    right: 12px;
+    bottom: 12px;
+    transform: none;
+  }
+
+  .globeControls span {
+    display: none;
+  }
+
+  .globeTourCard {
+    top: 78px;
+    bottom: auto;
+    left: 12px;
+    width: 210px;
+    max-height: none;
+    padding: 13px;
+    border-radius: 18px;
+  }
+
+  .globeTourPhotos {
+    display: none;
+  }
 }
 
 .resultGrid {
@@ -1062,7 +2592,7 @@ textarea {
 }
 
 .gpShell {
-  padding: 6px 6px 16px;
+  padding: 4px 2px 14px;
 }
 
 .gpTopBar {
@@ -1205,9 +2735,9 @@ textarea {
 
 .gpBody {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr) 72px;
-  gap: 18px;
-  align-items: flex-start;
+  grid-template-columns: 280px minmax(0, 1fr) 64px;
+  gap: 14px;
+  align-items: start;
 }
 
 .gpSidebar {
@@ -1899,12 +3429,12 @@ textarea {
 }
 
 .memoryBody {
-  grid-template-columns: 184px minmax(0, 1fr) minmax(280px, 360px);
-  gap: 12px;
+  grid-template-columns: 164px minmax(0, 1fr) minmax(248px, 320px);
+  gap: 10px;
 }
 
 .memoryBody.withoutInfoPanel {
-  grid-template-columns: 184px minmax(0, 1fr);
+  grid-template-columns: 164px minmax(0, 1fr);
 }
 
 .memoryRail {
@@ -1913,9 +3443,9 @@ textarea {
   display: grid;
   gap: 8px;
   align-content: start;
-  width: 72px;
+  width: 64px;
   justify-self: start;
-  padding: 12px 8px;
+  padding: 10px 6px;
   overflow: hidden;
   z-index: 8;
   transition: width 180ms ease, box-shadow 180ms ease, background 180ms ease;
@@ -1926,7 +3456,7 @@ textarea {
 }
 
 .memoryRail:hover {
-  width: 184px;
+  width: 164px;
 }
 
 .memoryRailItem {
@@ -1974,7 +3504,7 @@ textarea {
 }
 
 .memoryRail:hover .memoryRailLabel {
-  max-width: 102px;
+  max-width: 92px;
   opacity: 1;
 }
 
@@ -2035,8 +3565,22 @@ textarea {
 
 .memoryCenter {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
+}
+
+.gpShell.atlasLayoutActive {
+  min-height: 100svh;
+}
+
+.gpShell.atlasLayoutActive .gpBody {
+  align-items: stretch;
+  min-height: calc(100svh - 84px);
+}
+
+.gpShell.atlasLayoutActive .gpContent,
+.gpShell.atlasLayoutActive .memoryCenter {
+  min-height: 100%;
 }
 
 .memoryUtilitySheet,
@@ -2135,6 +3679,68 @@ textarea {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 16px;
   margin-top: 16px;
+}
+
+.wordCloudPanel {
+  overflow: hidden;
+}
+
+.wordCloudIntro {
+  margin-top: 14px;
+  max-width: 720px;
+  color: var(--muted);
+}
+
+.wordCloudIntro p {
+  margin: 0;
+}
+
+.wordCloudWrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px 20px;
+  margin-top: 22px;
+  padding: 22px 24px 28px;
+  border-radius: 30px;
+  background:
+    radial-gradient(circle at top right, rgba(255, 196, 99, 0.2), transparent 30%),
+    radial-gradient(circle at left bottom, rgba(72, 175, 139, 0.18), transparent 34%),
+    rgba(255, 255, 255, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+.wordCloudToken {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #18372f;
+  font-weight: 700;
+  line-height: 0.95;
+  letter-spacing: -0.03em;
+  text-shadow: 0 8px 18px rgba(24, 55, 47, 0.08);
+  transition: transform 150ms ease, color 150ms ease, opacity 150ms ease;
+}
+
+.wordCloudToken:hover,
+.wordCloudToken:focus-visible {
+  color: #930006;
+  transform: scale(1.08) rotate(0deg) !important;
+}
+
+.wordCloudToken.active {
+  color: #930006;
+}
+
+.wordCloudToken small {
+  font-size: 0.36em;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: rgba(24, 55, 47, 0.56);
 }
 
 .tripExplorerCard {
@@ -2254,7 +3860,7 @@ textarea {
   top: 0;
   right: clamp(10px, calc((100vw - 1640px) / 2 + 10px), 42px);
   height: 100dvh;
-  width: 92px;
+  width: 120px;
   z-index: 24;
   display: flex;
   justify-content: flex-end;
@@ -2266,7 +3872,7 @@ textarea {
   display: grid;
   justify-items: end;
   gap: 0;
-  width: 92px;
+  width: 120px;
   height: 100dvh;
   box-sizing: border-box;
   padding: 92px 0 20px;
@@ -2295,18 +3901,18 @@ textarea {
 .memoryScrubberTouchArea {
   position: absolute;
   top: 0;
-  right: -10px;
+  right: -12px;
   bottom: 0;
-  width: 60px;
+  width: 72px;
   cursor: ns-resize;
   touch-action: none;
 }
 
 .memoryScrubberHandle {
   position: absolute;
-  right: 15px;
-  width: 4px;
-  height: 40px;
+  right: 18px;
+  width: 5px;
+  height: 44px;
   border-radius: 999px;
   background: #930006;
   box-shadow: 0 8px 22px rgba(147, 0, 6, 0.26);
@@ -2317,51 +3923,41 @@ textarea {
 }
 
 .memoryYearRail.scrubbing .memoryScrubberHandle {
-  width: 8px;
-  height: 60px;
+  width: 7px;
+  height: 64px;
 }
 
 .memoryYearButton {
   position: relative;
-  min-height: 30px;
-  min-width: 70px;
-  padding: 0 18px 0 12px;
+  min-height: 28px;
+  min-width: 44px;
+  padding: 0;
   border: 0;
-  border-radius: 999px;
-  background: rgba(10, 12, 16, 0.9);
-  color: rgba(255, 255, 255, 0.94);
-  font-size: 0.84rem;
+  border-radius: 0;
+  background: transparent;
+  color: rgba(22, 31, 30, 0.74);
+  font-size: 0.78rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  box-shadow: 0 10px 24px rgba(6, 8, 12, 0.22);
+  letter-spacing: 0;
+  box-shadow: none;
   text-align: right;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 0;
 }
 
 .memoryYearButton::after {
-  content: "";
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.7);
-  transform: translateY(-50%) scale(0.92);
+  display: none;
 }
 
 .memoryYearButton.active {
-  background: rgba(0, 0, 0, 0.96);
-  color: #ffffff;
+  background: transparent;
+  color: #111715;
   font-weight: 700;
-  border-color: rgba(255, 255, 255, 0.26);
-  box-shadow:
-    0 12px 28px rgba(6, 8, 12, 0.28),
-    0 0 0 2px rgba(147, 0, 6, 0.38);
+  border-color: transparent;
+  box-shadow: none;
 }
 
 .memoryYearButton.active::after {
-  background: #ffffff;
+  display: none;
 }
 
 .memoryYearButton.railControl {
@@ -2373,40 +3969,123 @@ textarea {
 .memoryYearButton.scrubberMarker {
   position: absolute;
   right: 0;
-  min-width: 78px;
-  padding-right: 18px;
-  background: rgba(10, 12, 16, 0.9);
-  color: rgba(255, 255, 255, 0.94);
+  width: 76px;
+  min-width: 76px;
+  height: 28px;
+  padding: 0 22px 0 0;
+  background: transparent;
+  color: rgba(22, 31, 30, 0.72);
   transform: translateY(-50%);
-  transition: color 0.18s ease, transform 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+  transition: color 0.18s ease, opacity 0.18s ease, transform 0.18s ease;
   z-index: 2;
 }
 
 .memoryYearButton.scrubberMarker:hover,
 .memoryYearButton.scrubberMarker:focus-visible {
-  color: #ffffff;
-  background: rgba(0, 0, 0, 0.96);
-  box-shadow: 0 12px 28px rgba(6, 8, 12, 0.28);
+  color: #111715;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
 }
 
 .memoryYearButton.scrubberMarker.active {
-  background: rgba(0, 0, 0, 0.98);
-  color: #ffffff;
+  background: transparent;
+  color: #111715;
   font-weight: 700;
 }
 
-.memoryYearRail.monthMode .memoryYearButton.scrubberMarker {
-  min-width: 62px;
+.memoryYearButton.monthMarker {
+  opacity: 0.62;
+}
+
+.memoryYearButton.monthMarker:hover,
+.memoryYearButton.monthMarker:focus-visible,
+.memoryYearButton.monthMarker.active {
+  opacity: 1;
+}
+
+.scrubberMarkerDot {
+  position: absolute;
+  top: 50%;
+  right: 16px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(22, 31, 30, 0.34);
+  transform: translate(50%, -50%);
+  transition: background 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.memoryYearButton.yearMarker .scrubberMarkerDot {
+  width: 8px;
+  height: 8px;
+  background: rgba(22, 31, 30, 0.58);
+}
+
+.memoryYearButton.scrubberMarker:hover .scrubberMarkerDot,
+.memoryYearButton.scrubberMarker:focus-visible .scrubberMarkerDot,
+.memoryYearButton.scrubberMarker.active .scrubberMarkerDot {
+  background: #930006;
+  box-shadow: 0 0 0 5px rgba(147, 0, 6, 0.14);
+  transform: translate(50%, -50%) scale(1.08);
+}
+
+.scrubberYearLabel {
+  position: absolute;
+  top: 50%;
+  right: 30px;
+  max-width: 44px;
+  color: currentColor;
+  font-size: 0.78rem;
+  line-height: 1;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+
+.memoryScrubberBubble {
+  position: absolute;
+  right: 34px;
+  min-width: 92px;
+  max-width: 118px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: rgba(16, 18, 20, 0.94);
+  color: #ffffff;
+  box-shadow: 0 18px 40px rgba(6, 8, 12, 0.24);
+  opacity: 0;
+  transform: translateY(-50%) translateX(8px);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease, top 0.12s ease;
+  z-index: 4;
+}
+
+.memoryYearRailShell:hover .memoryScrubberBubble,
+.memoryYearRail:focus-within .memoryScrubberBubble,
+.memoryYearRail.scrubbing .memoryScrubberBubble,
+.memoryScrubberBubble.visible {
+  opacity: 1;
+  transform: translateY(-50%) translateX(0);
+}
+
+.memoryScrubberBubbleLabel {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.05;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .memoryRailTrack {
   position: absolute;
   top: 14px;
   bottom: 14px;
-  right: 16px;
+  right: 18px;
   width: 2px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.22);
+  background: linear-gradient(180deg, rgba(22, 31, 30, 0.1), rgba(22, 31, 30, 0.34), rgba(22, 31, 30, 0.1));
   pointer-events: none;
 }
 
@@ -3143,6 +4822,88 @@ textarea {
   color: #f8fafc;
 }
 
+.tvModeShell.viewerActive {
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+}
+
+.tvModeShell.modeFullscreen {
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+}
+
+.tvModeSwitchIcon {
+  position: fixed;
+  top: 18px;
+  right: 20px;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(24, 22, 19, 0.72);
+  box-shadow: 0 14px 34px rgba(28, 23, 17, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(18px);
+  cursor: pointer;
+  transition: transform 180ms ease, background 180ms ease, box-shadow 180ms ease;
+}
+
+.tvModeSwitchIcon:hover,
+.tvModeSwitchIcon:focus-visible {
+  outline: none;
+  transform: scale(1.06);
+  background: rgba(38, 33, 27, 0.9);
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.22), 0 16px 38px rgba(28, 23, 17, 0.28);
+}
+
+.tvModeSwitchIcon svg {
+  width: 27px;
+  height: 27px;
+  overflow: visible;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  animation: tvModeIconReveal 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tvModeSwitchIcon.showWall svg rect {
+  fill: rgba(255, 255, 255, 0.12);
+}
+
+.tvModeScene {
+  animation: tvModeSceneReveal 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes tvModeSceneReveal {
+  from {
+    opacity: 0;
+    filter: blur(7px);
+    transform: translate3d(0, 12px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes tvModeIconReveal {
+  from { opacity: 0; transform: rotate(-35deg) scale(0.72); }
+  to { opacity: 1; transform: rotate(0) scale(1); }
+}
+
+.tvModeShell.viewerActive .tvBackdrop {
+  display: none;
+}
+
 .tvBackdrop {
   position: absolute;
   inset: 0;
@@ -3182,6 +4943,35 @@ textarea {
   gap: 16px;
   min-height: 0;
   margin-bottom: 0;
+}
+
+.tvTopControls {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.tvTopMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tvTopMeta span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  letter-spacing: 0.08em;
+  color: rgba(226, 232, 240, 0.86);
+  background: rgba(15, 23, 42, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(12px);
 }
 
 .tvBrand {
@@ -3227,6 +5017,43 @@ textarea {
   overflow: hidden;
   gap: 10px;
   align-content: stretch;
+}
+
+.tvHeroCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 16px;
+  min-height: 0;
+  padding: 14px 16px;
+  border-radius: 26px;
+  background: rgba(7, 13, 24, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(14px);
+}
+
+.tvHeroContent {
+  display: grid;
+  gap: 8px;
+}
+
+.tvHeroContent h2 {
+  font-size: clamp(1.5rem, 2vw, 2.05rem);
+  line-height: 1.08;
+}
+
+.tvHeroContent p {
+  margin: 0;
+  color: rgba(226, 232, 240, 0.84);
+  max-width: 48rem;
+}
+
+.tvHeroActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .tvViewerOverlay p,
@@ -3314,6 +5141,401 @@ textarea {
   backdrop-filter: blur(14px);
 }
 
+.tvModeShell.photoWallHome {
+  background:
+    radial-gradient(circle at 14% 12%, rgba(255, 255, 255, 0.88), transparent 24%),
+    linear-gradient(105deg, rgba(174, 151, 114, 0.08) 1px, transparent 1px),
+    linear-gradient(180deg, #eee9df 0%, #e3dccf 100%);
+  background-size: auto, 64px 64px, auto;
+  color: #24221f;
+}
+
+.photoWallHome .tvBackdrop {
+  display: none;
+}
+
+.photoWallHome .tvBrand {
+  color: #24221f;
+}
+
+.photoWallHome .tvEyebrow {
+  color: rgba(55, 50, 43, 0.58);
+}
+
+.photoWallHome .tvPrimaryButton {
+  background: rgba(48, 43, 36, 0.88);
+  box-shadow: 0 14px 30px rgba(57, 48, 36, 0.18);
+}
+
+.tvPhotoWallSection {
+  padding: 12px 0 0;
+  overflow: hidden;
+  border-color: rgba(77, 66, 51, 0.12);
+  background:
+    radial-gradient(circle at 22% 18%, rgba(255, 255, 255, 0.66), transparent 24%),
+    linear-gradient(110deg, rgba(112, 96, 72, 0.04) 1px, transparent 1px),
+    #e9e4da;
+  background-size: auto, 48px 48px, auto;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 24px 70px rgba(67, 55, 39, 0.12);
+  backdrop-filter: none;
+}
+
+.tvPhotoWallSection .tvRowHeader {
+  padding: 0 94px 0 22px;
+  color: #2c2924;
+}
+
+.tvPhotoWallSection .tvRowHeader > p {
+  color: rgba(55, 50, 43, 0.62);
+}
+
+.tvPhotoWall {
+  position: relative;
+  display: block;
+  min-height: 0;
+  overflow: hidden;
+  padding: 2px 0 16px;
+  mask-image: linear-gradient(90deg, transparent 0, #000 5%, #000 95%, transparent 100%);
+}
+
+.tvPhotoWallPageStack {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.tvPhotoWallPage {
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  flex: 0 0 100%;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tvPhotoWallLane {
+  min-width: 0;
+  min-height: 0;
+  overflow: visible;
+}
+
+.tvPhotoWallTrack {
+  display: flex;
+  width: max-content;
+  height: 100%;
+  will-change: transform;
+}
+
+.tvPhotoWallSet {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  height: 100%;
+  padding-right: 24px;
+}
+
+.tvWallFrame {
+  position: relative;
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 84%;
+  min-height: 0;
+  padding: 9px;
+  overflow: hidden;
+  border: 1px solid rgba(74, 52, 29, 0.28);
+  border-radius: 3px;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.26), transparent 24%, rgba(92, 53, 20, 0.08) 72%, rgba(255, 255, 255, 0.2)),
+    #c99d68;
+  color: #27221c;
+  box-shadow: 0 10px 20px rgba(61, 48, 32, 0.2), 0 2px 4px rgba(61, 48, 32, 0.18);
+  text-align: left;
+  cursor: pointer;
+  transform: translateZ(0);
+  transition: box-shadow 180ms ease, transform 180ms ease;
+}
+
+.tvWallFrame.landscape {
+  width: clamp(260px, 25vw, 420px);
+}
+
+.tvWallFrame.portrait {
+  width: clamp(150px, 14vw, 238px);
+}
+
+.tvWallFrame.size-small { height: 66%; }
+.tvWallFrame.size-medium { height: 82%; }
+.tvWallFrame.size-large { height: calc(100% - 6px); }
+
+.tvWallFrame.landscape.size-small { width: clamp(190px, 18vw, 300px); }
+.tvWallFrame.landscape.size-medium { width: clamp(245px, 23vw, 370px); }
+.tvWallFrame.landscape.size-large { width: clamp(310px, 29vw, 470px); }
+.tvWallFrame.portrait.size-small { width: clamp(112px, 10vw, 170px); }
+.tvWallFrame.portrait.size-medium { width: clamp(145px, 13vw, 215px); }
+.tvWallFrame.portrait.size-large { width: clamp(180px, 16vw, 265px); }
+
+.tvWallFrame.align-top { align-self: flex-start; }
+.tvWallFrame.align-center { align-self: center; }
+.tvWallFrame.align-bottom { align-self: flex-end; }
+
+.tvWallFrame.frame-black {
+  padding: 7px;
+  border-color: rgba(0, 0, 0, 0.72);
+  background: linear-gradient(90deg, #111, #373634 48%, #090909);
+  box-shadow: 0 12px 24px rgba(23, 20, 17, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.tvWallFrame.frame-walnut {
+  border-color: rgba(48, 26, 13, 0.72);
+  background:
+    linear-gradient(100deg, rgba(255, 205, 145, 0.1), transparent 30%, rgba(12, 4, 0, 0.2)),
+    #5b3420;
+}
+
+.tvWallFrame.frame-white {
+  padding: 11px;
+  border-color: rgba(72, 67, 58, 0.14);
+  background: #f4f1e9;
+  box-shadow: 0 12px 25px rgba(61, 52, 40, 0.16), inset 0 0 0 1px #fff;
+}
+
+.tvWallFrame.frame-frameless {
+  display: block;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: #1b1b1b;
+  box-shadow: 0 14px 26px rgba(44, 37, 29, 0.28);
+}
+
+.tvWallFrame.frame-frameless .tvWallFrameInner {
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.tvWallFrame.frame-frameless .tvWallFrameCaption {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  padding: 28px 12px 10px;
+  color: #fff;
+  background: linear-gradient(180deg, transparent, rgba(9, 9, 9, 0.82));
+  text-align: left;
+}
+
+.tvWallFrame.frame-frameless .tvWallFrameCaption small {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.tvWallFrame.frame-black .tvWallFrameCaption {
+  background: #eeeae1;
+}
+
+.tvWallFrame.frame-walnut .tvWallFrameCaption {
+  background: #eee5d7;
+}
+
+.tvWallFrame:hover,
+.tvWallFrame:focus-visible,
+.tvWallFrame.focused {
+  z-index: 2;
+  outline: none;
+  box-shadow: 0 0 0 4px rgba(112, 74, 37, 0.34), 0 18px 34px rgba(61, 48, 32, 0.28);
+  transform: translateY(-2px) translateZ(0);
+}
+
+.tvWallLaunchTransition {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.tvWallLaunchBackdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 9, 10, 0);
+  transition: background 700ms ease;
+}
+
+.tvWallLaunchFrame {
+  position: absolute;
+  top: var(--wall-launch-top);
+  left: var(--wall-launch-left);
+  display: block;
+  width: var(--wall-launch-width);
+  height: var(--wall-launch-height);
+  overflow: hidden;
+  border: 8px solid rgba(244, 239, 229, 0.96);
+  background: #111;
+  box-shadow: 0 18px 42px rgba(20, 16, 11, 0.34);
+  transform: translateZ(0);
+  transition:
+    top 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    left 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-width 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 280ms ease;
+}
+
+.tvWallLaunchFrame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.01);
+  transition: transform 700ms cubic-bezier(0.22, 1, 0.36, 1), filter 700ms ease;
+}
+
+.tvWallLaunchFrame span {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 48px 28px 24px;
+  color: white;
+  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.72));
+  font: 600 clamp(1.1rem, 2.4vw, 2.5rem)/1.1 Georgia, "Times New Roman", serif;
+  opacity: 0;
+  transform: translateY(12px);
+  transition: opacity 320ms ease 260ms, transform 420ms ease 220ms;
+}
+
+.tvWallLaunchTransition.expanding .tvWallLaunchBackdrop,
+.tvWallLaunchTransition.revealing .tvWallLaunchBackdrop {
+  background: rgba(4, 5, 7, 0.92);
+}
+
+.tvWallLaunchTransition.expanding .tvWallLaunchFrame,
+.tvWallLaunchTransition.revealing .tvWallLaunchFrame {
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  border-width: 0;
+  border-radius: 0;
+}
+
+.tvWallLaunchTransition.expanding .tvWallLaunchFrame img,
+.tvWallLaunchTransition.revealing .tvWallLaunchFrame img {
+  object-fit: contain;
+  transform: scale(1);
+  filter: saturate(1.04);
+}
+
+.tvWallLaunchTransition.expanding .tvWallLaunchFrame span {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.tvWallLaunchTransition.revealing .tvWallLaunchFrame {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tvWallLaunchFrame,
+  .tvWallLaunchFrame img,
+  .tvWallLaunchFrame span,
+  .tvWallLaunchBackdrop {
+    transition-duration: 1ms;
+  }
+}
+
+.tvWallFrameInner {
+  display: block;
+  min-height: 0;
+  overflow: hidden;
+  padding: 7px;
+  background: #f8f5ee;
+  box-shadow: inset 0 0 0 1px rgba(44, 35, 25, 0.08);
+}
+
+.tvWallFrameImage,
+.tvWallFramePlaceholder {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #d9d3c8;
+}
+
+.tvWallFramePlaceholder {
+  display: grid;
+  place-items: center;
+  color: rgba(65, 55, 43, 0.62);
+  font: 600 2rem/1 Georgia, serif;
+}
+
+.tvWallFrameCaption {
+  display: grid;
+  gap: 3px;
+  padding: 9px 8px 5px;
+  background: #f8f5ee;
+  text-align: center;
+}
+
+.tvWallFrameCaption strong,
+.tvWallFrameCaption small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tvWallFrameCaption strong {
+  font: 600 clamp(0.72rem, 0.88vw, 0.94rem)/1.15 Georgia, "Times New Roman", serif;
+  letter-spacing: 0.035em;
+}
+
+.tvWallFrameCaption small {
+  color: rgba(69, 59, 47, 0.6);
+  font: 500 0.56rem/1.1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.tvPhotoWallLoading {
+  grid-row: 1 / -1;
+  display: flex;
+  align-items: stretch;
+  gap: 24px;
+  padding: 10px 22px 18px;
+}
+
+.tvWallFrameSkeleton {
+  flex: 0 0 auto;
+  height: 48%;
+  border: 9px solid #c99d68;
+  background: linear-gradient(110deg, #ddd6c9 20%, #f1ede5 42%, #ddd6c9 64%);
+  background-size: 240% 100%;
+  box-shadow: 0 10px 20px rgba(61, 48, 32, 0.16);
+  animation: tvWallShimmer 1.8s linear infinite;
+}
+
+.tvWallFrameSkeleton.landscape { width: min(28vw, 380px); }
+.tvWallFrameSkeleton.portrait { width: min(15vw, 210px); }
+
+@keyframes tvWallShimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tvPhotoWallTrack {
+    will-change: auto;
+  }
+}
+
 .tvRowHeader {
   display: flex;
   align-items: center;
@@ -3329,6 +5551,14 @@ textarea {
   height: 100%;
   min-height: 0;
   align-content: stretch;
+}
+
+.tvPhotoGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 14px;
+  min-height: 0;
 }
 
 .tvTripsPagerButton {
@@ -3348,6 +5578,12 @@ textarea {
   box-shadow: 0 18px 40px rgba(2, 6, 23, 0.24);
   transform: translateY(-50%);
   transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease, opacity 140ms ease;
+}
+
+.tvPhotoWallSection .tvTripsPagerButton {
+  border-color: rgba(71, 55, 37, 0.18);
+  background: rgba(45, 38, 30, 0.5);
+  color: #fffaf1;
 }
 
 .tvTripsPagerButton span {
@@ -3468,6 +5704,116 @@ textarea {
   height: calc(100vh - 20px);
 }
 
+.tvModeShell.viewerActive .tvViewer {
+  height: 100vh;
+}
+
+.tvGeoMap {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  min-height: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.tvGeoMapPanel.mapPanel.atlasPanel {
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  padding: 10px 12px 12px;
+  border-radius: 26px;
+  background: rgba(7, 13, 24, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
+.modeFullscreen .tvGeoMapPanel.mapPanel.atlasPanel {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.modeFullscreen .tvGeoMapPanel.mapPanel.atlasPanel .atlasMapShell {
+  padding: 0;
+}
+
+.modeFullscreen .tvGeoMapPanel .globeMapShell,
+.modeFullscreen .tvGeoMapPanel.mapPanel.atlasPanel .atlasMapStage {
+  border: 0;
+  border-radius: 0;
+}
+
+.modeFullscreen .tvGeoMapPanel .globeHud {
+  padding-right: 102px;
+}
+
+.modeFullscreen .tvPhotoWallSection {
+  border: 0;
+  border-radius: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tvModeScene,
+  .tvModeSwitchIcon svg {
+    animation: none;
+  }
+}
+
+.tvGeoMapPanel.mapPanel.atlasPanel .atlasMapShell {
+  height: 100%;
+  min-height: 0;
+  padding: 2px 6px 0 4px;
+}
+
+.tvGeoMapPanel.mapPanel.atlasPanel .atlasStatsBar {
+  padding: 6px 14px 10px 8px;
+  margin-top: 1px;
+  overflow: visible;
+}
+
+.tvGeoMapPanel.mapPanel.atlasPanel .atlasStat {
+  min-width: max-content;
+}
+
+.tvGeoMapPanel.mapPanel.atlasPanel .atlasStat strong {
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  padding-right: 1px;
+}
+
+.tvGeoMapPanel.mapPanel.atlasPanel .panelHeading {
+  margin: 0;
+  min-height: 44px;
+}
+
+.tvGeoMapPanel.mapPanel.atlasPanel .panelHeading h2 {
+  font-size: 0.95rem;
+}
+
+.tvGeoMapPanel.mapPanel.atlasPanel .panelHeading p {
+  font-size: 0.72rem;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.tvGeoMapPanel.mapPanel.atlasPanel .atlasMapStage {
+  border-radius: 22px;
+}
+
+.tvGeoMapPanel.mapPanel.atlasPanel .atlasSidebar {
+  width: min(37vw, 360px);
+}
+
+.tvGeoMapPanel.mapPanel.atlasPanel .mapLoading {
+  min-height: 200px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 20px;
+  background: rgba(2, 6, 23, 0.42);
+}
+
 .tvViewerStage {
   position: relative;
   display: flex;
@@ -3478,6 +5824,13 @@ textarea {
   border-radius: 28px;
   background: rgba(2, 6, 23, 0.38);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.tvModeShell.viewerActive .tvViewerStage {
+  padding: 0;
+  border-radius: 0;
+  background: #000;
+  box-shadow: none;
 }
 
 .tvViewerStage.chromeHidden {
@@ -3492,6 +5845,11 @@ textarea {
   box-shadow: 0 40px 90px rgba(2, 6, 23, 0.52);
 }
 
+.tvModeShell.viewerActive .tvViewerImage {
+  border-radius: 0;
+  box-shadow: none;
+}
+
 .tvViewerClose {
   position: absolute;
   top: 28px;
@@ -3499,6 +5857,11 @@ textarea {
   z-index: 3;
   min-height: 50px;
   padding: 0 18px;
+}
+
+.tvModeShell.viewerActive .tvViewerClose {
+  top: 18px;
+  left: 18px;
 }
 
 .tvViewerOverlay {
@@ -3516,6 +5879,12 @@ textarea {
   border: 1px solid rgba(255, 255, 255, 0.08);
   backdrop-filter: blur(4px);
   box-shadow: 0 10px 24px rgba(2, 6, 23, 0.08);
+}
+
+.tvModeShell.viewerActive .tvViewerOverlay {
+  right: 18px;
+  bottom: 18px;
+  left: 18px;
 }
 
 .tvViewerClose,
@@ -3579,6 +5948,11 @@ textarea {
   top: 28px;
   display: inline-flex;
   gap: 12px;
+}
+
+.tvModeShell.viewerActive .tvViewerControls {
+  right: 18px;
+  top: 18px;
 }
 
 .tvAlbumBrowser {
@@ -3713,7 +6087,24 @@ textarea {
     width: 100%;
   }
 
+  .tvTopControls {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .tvTopMeta {
+    width: 100%;
+  }
+
+  .tvHeroActions {
+    justify-content: flex-start;
+  }
+
   .tvCardRow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tvPhotoGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 

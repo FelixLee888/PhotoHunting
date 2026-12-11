@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+from collections import Counter
 from datetime import date, datetime, time
 from pathlib import Path
 from time import monotonic
@@ -13,7 +15,7 @@ from app.api.deps import settings_dependency
 from app.core.config import Settings
 from app.db.session import get_db
 from app.models import MediaItem
-from app.schemas.common import LibraryYear, MediaCard, MediaDetail, SegmentSummary, TimelineMonth, TripSummary, YearMediaGroup
+from app.schemas.common import LibraryYear, MediaCard, MediaDetail, SegmentSummary, TimelineMonth, TripSummary, WordCloudEntry, YearMediaGroup
 from app.services.metadata import infer_trip_from_path
 from app.services.previews import ensure_preview, preview_url_for_media
 from app.services.summary_store import list_materialized_months, list_materialized_trips, list_materialized_years
@@ -24,10 +26,29 @@ YEARS_CACHE_TTL_SECONDS = 900.0
 MONTHS_CACHE_TTL_SECONDS = 300.0
 YEAR_GROUPS_CACHE_TTL_SECONDS = 900.0
 TRIPS_CACHE_TTL_SECONDS = 900.0
+WORD_CLOUD_CACHE_TTL_SECONDS = 900.0
 _years_cache: dict[tuple[object, ...], tuple[float, list[LibraryYear]]] = {}
 _months_cache: dict[tuple[object, ...], tuple[float, list[TimelineMonth]]] = {}
 _year_groups_cache: dict[tuple[object, ...], tuple[float, list[YearMediaGroup]]] = {}
 _trips_cache: dict[tuple[object, ...], tuple[float, list[TripSummary]]] = {}
+_word_cloud_cache: dict[tuple[object, ...], tuple[float, list[WordCloudEntry]]] = {}
+WORD_CLOUD_TOKEN_PATTERN = re.compile(r"[a-z0-9][a-z0-9'&.+-]*")
+WORD_CLOUD_STOP_WORDS = {
+    "image",
+    "images",
+    "img",
+    "photo",
+    "photos",
+    "picture",
+    "pictures",
+    "jpg",
+    "jpeg",
+    "heic",
+    "png",
+    "road",
+    "the",
+    "and",
+}
 
 
 def invalidate_media_summary_caches() -> None:
@@ -35,6 +56,7 @@ def invalidate_media_summary_caches() -> None:
     _months_cache.clear()
     _year_groups_cache.clear()
     _trips_cache.clear()
+    _word_cloud_cache.clear()
 
 
 def _build_media_conditions(
@@ -111,6 +133,29 @@ def _prune_timed_cache(cache: dict[tuple[object, ...], tuple[float, object]], tt
     ]
     for key in expired_keys:
         cache.pop(key, None)
+
+
+def _normalize_word_cloud_token(value: str) -> str | None:
+    token = value.strip().lower()
+    if len(token) < 2:
+        return None
+    if token in WORD_CLOUD_STOP_WORDS:
+        return None
+    if token.isdigit():
+        return None
+    return token
+
+
+def _word_cloud_tokens(*values: str | None) -> set[str]:
+    tokens: set[str] = set()
+    for value in values:
+        if not value:
+            continue
+        for raw_token in WORD_CLOUD_TOKEN_PATTERN.findall(value.lower()):
+            normalized = _normalize_word_cloud_token(raw_token)
+            if normalized:
+                tokens.add(normalized)
+    return tokens
 
 
 def _recent_ordering():
@@ -861,6 +906,82 @@ def list_media_trips(
     return summaries[:limit]
 
 
+@router.get("/word-cloud", response_model=list[WordCloudEntry])
+def list_media_word_cloud(
+    limit: int = Query(default=120, ge=10, le=300),
+    media_type: str | None = None,
+    analysis_status: str | None = None,
+    trip_name: str | None = None,
+    country: str | None = None,
+    region: str | None = None,
+    city: str | None = None,
+    tag: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    bbox: str | None = Query(default=None, description="min_lat,min_lng,max_lat,max_lng"),
+    db: Session = Depends(get_db),
+):
+    cache_key = (
+        limit,
+        media_type,
+        analysis_status,
+        trip_name,
+        country,
+        region,
+        city,
+        tag,
+        date_from.isoformat() if date_from else None,
+        date_to.isoformat() if date_to else None,
+        bbox,
+    )
+    now = monotonic()
+    cached_entry = _word_cloud_cache.get(cache_key)
+    if cached_entry and now - cached_entry[0] < WORD_CLOUD_CACHE_TTL_SECONDS:
+        return cached_entry[1]
+
+    conditions = _build_media_conditions(
+        media_type=media_type,
+        analysis_status=analysis_status,
+        trip_name=trip_name,
+        country=country,
+        region=region,
+        city=city,
+        tag=tag,
+        date_from=date_from,
+        date_to=date_to,
+        bbox=bbox,
+    )
+
+    rows = db.execute(
+        select(
+            MediaItem.tags_json,
+            MediaItem.objects_json,
+            MediaItem.landmarks_json,
+        )
+        .where(and_(*conditions))
+    ).all()
+
+    counts: Counter[str] = Counter()
+    for row in rows:
+        mapping = row._mapping
+        media_tokens = {
+            *(_normalize_word_cloud_token(str(tag_value)) for tag_value in (mapping.get("tags_json") or [])),
+            *(_normalize_word_cloud_token(str(tag_value)) for tag_value in (mapping.get("objects_json") or [])),
+            *(_normalize_word_cloud_token(str(tag_value)) for tag_value in (mapping.get("landmarks_json") or [])),
+        }
+        for token in media_tokens:
+            if token:
+                counts[token] += 1
+
+    words = [
+        WordCloudEntry(word=word, count=count)
+        for word, count in counts.most_common(limit)
+    ]
+    _prune_timed_cache(_word_cloud_cache, WORD_CLOUD_CACHE_TTL_SECONDS)
+    _word_cloud_cache[cache_key] = (now, words)
+    return words
+
+
 @router.get("/{media_id}", response_model=MediaDetail)
 def get_media(media_id: str, db: Session = Depends(get_db)):
     item = db.get(MediaItem, media_id)
@@ -931,7 +1052,7 @@ def preview_media(
     return FileResponse(
         preview_path,
         media_type="image/jpeg",
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={"Cache-Control": "public, max-age=2592000, stale-while-revalidate=86400"},
     )
 
 
@@ -950,7 +1071,7 @@ def preview_media_tv(
     return FileResponse(
         preview_path,
         media_type="image/jpeg",
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={"Cache-Control": "public, max-age=2592000, stale-while-revalidate=86400"},
     )
 
 

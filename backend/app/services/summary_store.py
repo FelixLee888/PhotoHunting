@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime
+import logging
+from time import monotonic
 from typing import Any
 
 from sqlalchemy import and_, func, select, text
@@ -12,6 +14,11 @@ from app.models import AnalysisStatus, MediaItem
 
 ALL_SCOPE = "*"
 TOTALS_SCOPE_KEY = "all_active"
+SUMMARY_REFRESH_MIN_INTERVAL_SECONDS = 60.0
+_last_totals_refresh_at = 0.0
+_last_runtime_cache_refresh_at = 0.0
+
+logger = logging.getLogger(__name__)
 
 
 def ensure_materialized_summary_schema(connection: Connection) -> None:
@@ -263,13 +270,33 @@ def rebuild_materialized_summaries(connection: Connection) -> None:
     refresh_materialized_totals(connection)
 
 
+def _should_refresh_runtime_state(last_refreshed_at: float, interval_seconds: float, *, now: float | None = None) -> bool:
+    current = now if now is not None else monotonic()
+    return last_refreshed_at <= 0 or current - last_refreshed_at >= interval_seconds
+
+
 def refresh_media_item_summaries(
     session: Session,
     media_id: str,
     *,
     previous_analysis_status: str | None = None,
 ) -> None:
-    row = session.execute(
+    refresh_media_items_summaries(
+        session,
+        {media_id: previous_analysis_status},
+    )
+
+
+def refresh_media_items_summaries(
+    session: Session,
+    media_status_changes: dict[str, str | None],
+) -> None:
+    global _last_runtime_cache_refresh_at
+
+    if not media_status_changes:
+        return
+
+    rows = session.execute(
         select(
             MediaItem.id,
             MediaItem.media_type,
@@ -277,20 +304,33 @@ def refresh_media_item_summaries(
             MediaItem.trip_name,
             MediaItem.date_taken,
             MediaItem.deleted_at,
-        ).where(MediaItem.id == media_id)
-    ).one_or_none()
-    if row is None:
+        ).where(MediaItem.id.in_(tuple(media_status_changes)))
+    ).all()
+    if not rows:
         return
 
-    media_scope = row.media_type or ALL_SCOPE
-    status_scopes = {ALL_SCOPE, _status_scope(previous_analysis_status), _status_scope(row.analysis_status)}
-    year_value = row.date_taken.year if row.date_taken else None
-    month_value = row.date_taken.month if row.date_taken else None
+    year_scopes: set[tuple[str, str, int | None]] = set()
+    month_scopes: set[tuple[str, str, int | None, int | None]] = set()
+    trip_scopes: set[tuple[str, str, str | None]] = set()
+    for row in rows:
+        media_scope = row.media_type or ALL_SCOPE
+        status_scopes = {
+            ALL_SCOPE,
+            _status_scope(media_status_changes.get(row.id)),
+            _status_scope(row.analysis_status),
+        }
+        year_value = row.date_taken.year if row.date_taken else None
+        month_value = row.date_taken.month if row.date_taken else None
+        for status_scope in status_scopes:
+            for scoped_media in {media_scope, ALL_SCOPE}:
+                year_scopes.add((scoped_media, status_scope, year_value))
+                month_scopes.add((scoped_media, status_scope, year_value, month_value))
+                trip_scopes.add((scoped_media, status_scope, row.trip_name))
 
     connection = session.connection()
-    for status_scope in status_scopes:
+    for media_scope, status_scope, year_value in year_scopes:
         _refresh_year_summary(connection, media_scope=media_scope, status_scope=status_scope, year_value=year_value)
-        _refresh_year_summary(connection, media_scope=ALL_SCOPE, status_scope=status_scope, year_value=year_value)
+    for media_scope, status_scope, year_value, month_value in month_scopes:
         _refresh_month_summary(
             connection,
             media_scope=media_scope,
@@ -298,32 +338,26 @@ def refresh_media_item_summaries(
             year_value=year_value,
             month_value=month_value,
         )
-        _refresh_month_summary(
-            connection,
-            media_scope=ALL_SCOPE,
-            status_scope=status_scope,
-            year_value=year_value,
-            month_value=month_value,
-        )
+    for media_scope, status_scope, trip_name in trip_scopes:
         _refresh_trip_summary(
             connection,
             media_scope=media_scope,
             status_scope=status_scope,
-            trip_name=row.trip_name,
+            trip_name=trip_name,
         )
-        _refresh_trip_summary(
-            connection,
-            media_scope=ALL_SCOPE,
-            status_scope=status_scope,
-            trip_name=row.trip_name,
-        )
-    refresh_materialized_totals(connection)
+    refresh_now = monotonic()
+    if _should_refresh_runtime_state(_last_totals_refresh_at, SUMMARY_REFRESH_MIN_INTERVAL_SECONDS, now=refresh_now):
+        refresh_materialized_totals(connection)
     session.commit()
 
-    invalidate_runtime_caches()
+    if _should_refresh_runtime_state(_last_runtime_cache_refresh_at, SUMMARY_REFRESH_MIN_INTERVAL_SECONDS, now=refresh_now):
+        invalidate_runtime_caches()
+        _last_runtime_cache_refresh_at = monotonic()
 
 
 def refresh_materialized_totals(connection: Connection) -> None:
+    global _last_totals_refresh_at
+
     connection.execute(text("DELETE FROM media_summary_totals WHERE scope_key = :scope_key"), {"scope_key": TOTALS_SCOPE_KEY})
     connection.execute(
         text(
@@ -363,6 +397,7 @@ def refresh_materialized_totals(connection: Connection) -> None:
         ),
         {"scope_key": TOTALS_SCOPE_KEY},
     )
+    _last_totals_refresh_at = monotonic()
 
 
 def list_materialized_years(db: Session, *, media_type: str | None, analysis_status: str | None) -> list[dict[str, Any]]:
@@ -507,16 +542,50 @@ def invalidate_runtime_caches() -> None:
     library_api.invalidate_library_stats_cache()
 
 
-def prewarm_runtime_caches(db: Session) -> None:
+def prewarm_runtime_caches(db: Session, *, include_map: bool = False) -> None:
     from app.api import library as library_api
     from app.api import media as media_api
     from app.api import tv as tv_api
 
     library_api.get_library_stats(db=db)
+    media_api.list_media_years(media_type=None, analysis_status="completed", db=db)
     media_api.list_media_months(media_type=None, analysis_status="completed", db=db)
+    media_api.list_media_year_groups(per_year=14, media_type=None, analysis_status="completed", db=db)
     media_api.list_media_trips(limit=60, media_type=None, analysis_status="completed", db=db)
-    tv_api.get_tv_home(recent_limit=50, trip_limit=12, trip_offset=0, analysis_status="completed", db=db)
-    tv_api.get_tv_home(recent_limit=50, trip_limit=12, trip_offset=12, analysis_status="completed", db=db)
+    tv_api.get_tv_home(
+        recent_limit=50,
+        trip_limit=12,
+        trip_offset=0,
+        random_seed=None,
+        analysis_status="completed",
+        db=db,
+    )
+    tv_api.get_tv_home(
+        recent_limit=50,
+        trip_limit=12,
+        trip_offset=12,
+        random_seed=None,
+        analysis_status="completed",
+        db=db,
+    )
+    if include_map:
+        from app.api.deps import get_map_service
+
+        get_map_service().get_points(
+            db,
+            bbox=None,
+            zoom=2,
+            visual_mode="fills",
+            media_type=None,
+            analysis_status="completed",
+            trip_name=None,
+            country=None,
+            region=None,
+            city=None,
+            tag=None,
+            date_from=None,
+            date_to=None,
+        )
 
 
 def run_sqlite_optimize(connection: Connection) -> None:

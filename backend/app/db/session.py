@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from pathlib import Path
 
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
-from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 
@@ -16,15 +16,37 @@ class Base(DeclarativeBase):
 settings = get_settings()
 
 is_sqlite = settings.database_url.startswith("sqlite")
-connect_args = {"check_same_thread": False, "timeout": 30} if is_sqlite else {}
+connect_args = {
+    "check_same_thread": False,
+    "timeout": settings.sqlite_busy_timeout_seconds,
+} if is_sqlite else {}
 engine_kwargs = {
     "connect_args": connect_args,
     "future": True,
 }
 if is_sqlite:
-    engine_kwargs["poolclass"] = NullPool
+    # Reuse a small number of connections instead of renegotiating WAL mode on
+    # every request. The tight bounds also protect the low-memory NAS profile.
+    engine_kwargs.update(
+        pool_size=max(1, settings.sqlite_pool_size),
+        max_overflow=max(0, settings.sqlite_max_overflow),
+        pool_timeout=settings.sqlite_busy_timeout_seconds,
+        pool_pre_ping=True,
+    )
 else:
     engine_kwargs["pool_pre_ping"] = True
+
+
+def _prepare_sqlite_parent() -> None:
+    if not settings.database_url.startswith("sqlite:///"):
+        return
+    database_path = Path(settings.database_url.removeprefix("sqlite:///")).expanduser()
+    if not database_path.is_absolute():
+        database_path = Path.cwd() / database_path
+    database_path.parent.mkdir(parents=True, exist_ok=True)
+
+
+_prepare_sqlite_parent()
 engine = create_engine(settings.database_url, **engine_kwargs)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, class_=Session, future=True)
 
@@ -34,14 +56,14 @@ if is_sqlite:
     def _configure_sqlite(dbapi_connection, _):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute(f"PRAGMA busy_timeout={max(1, settings.sqlite_busy_timeout_seconds) * 1000}")
         try:
             # Keep SQLite temp work off the tiny NAS /tmp ramdisk.
             cursor.execute("PRAGMA temp_store=MEMORY")
         except Exception:
             pass
         try:
-            cursor.execute("PRAGMA cache_size=-65536")
+            cursor.execute(f"PRAGMA cache_size=-{max(1024, settings.sqlite_cache_kib)}")
         except Exception:
             pass
         try:
@@ -50,6 +72,12 @@ if is_sqlite:
             pass
         try:
             cursor.execute("PRAGMA synchronous=NORMAL")
+        except Exception:
+            pass
+        try:
+            cursor.execute(f"PRAGMA mmap_size={max(0, settings.sqlite_mmap_size_bytes)}")
+            cursor.execute(f"PRAGMA wal_autocheckpoint={max(100, settings.sqlite_wal_autocheckpoint_pages)}")
+            cursor.execute(f"PRAGMA journal_size_limit={max(0, settings.sqlite_journal_size_limit_bytes)}")
         except Exception:
             pass
         cursor.close()
@@ -72,6 +100,8 @@ def ensure_sqlite_indexes() -> None:
         "CREATE INDEX IF NOT EXISTS idx_media_active_analysis_date ON media_items (deleted_at, analysis_status, date_taken DESC)",
         "CREATE INDEX IF NOT EXISTS idx_media_active_type_date ON media_items (deleted_at, media_type, date_taken DESC)",
         "CREATE INDEX IF NOT EXISTS idx_media_active_geo ON media_items (deleted_at, latitude, longitude)",
+        "CREATE INDEX IF NOT EXISTS idx_media_map_country_scope ON media_items (deleted_at, analysis_status, date_taken DESC, country)",
+        "CREATE INDEX IF NOT EXISTS idx_media_map_city_scope ON media_items (deleted_at, analysis_status, date_taken DESC, country, city, place)",
         "CREATE INDEX IF NOT EXISTS idx_media_trip_active_date ON media_items (deleted_at, trip_name, date_taken DESC)",
         "CREATE INDEX IF NOT EXISTS idx_media_tv_trip_summary ON media_items (deleted_at, media_type, analysis_status, trip_name, date_taken ASC, indexed_at ASC)",
         "CREATE INDEX IF NOT EXISTS idx_media_analysis_queue ON media_items (deleted_at, media_type, analysis_status, analysis_heartbeat_at)",

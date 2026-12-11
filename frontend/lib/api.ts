@@ -1,6 +1,223 @@
-import type { AnalysisStats, LibraryStats, LibraryYear, MapResponse, MediaCard, MediaDetail, ScanStatus, SearchRequest, SearchResponse, TimelineMonth, TripSummary, TVHomeResponse, TVPlaylistResponse, YearMediaGroup } from "./types";
+import type { AnalysisStats, LibraryStats, LibraryYear, MapResponse, MediaCard, MediaDetail, ScanStatus, SearchRequest, SearchResponse, TimelineMonth, TripSummary, TVHomeResponse, TVPlaylistResponse, WordCloudEntry, YearMediaGroup } from "./types";
 
 const MONTHS_CACHE_TTL_MS = 60_000;
+const MAP_CACHE_VERSION = "v10";
+const MAP_FETCH_TIMEOUT_MS = 20_000;
+const MAP_SCOPE_CACHE_TTL_MS = 300_000;
+const HOSTNAME_API_BASE_OVERRIDES: Record<string, string> = {
+  "felix-ts-230": "http://192.168.50.118:8000/api",
+};
+
+type CachedMapPayload = {
+  savedAt?: number;
+  data?: MapResponse;
+};
+
+type MapRequestParams = {
+  bbox?: string;
+  zoom?: number;
+  visualMode?: "markers" | "fills";
+  mediaType?: string;
+  analysisStatus?: string;
+  tripName?: string;
+  country?: string;
+  region?: string;
+  city?: string;
+  tag?: string;
+  dateFrom?: string;
+  dateTo?: string;
+};
+
+function roundMapCoordinate(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
+function normalizeMapBboxForCache(bbox?: string, zoom?: number, visualMode?: "markers" | "fills"): string | undefined {
+  if (!bbox) {
+    return undefined;
+  }
+  if (visualMode === "fills" && (zoom ?? 0) <= 6) {
+    return undefined;
+  }
+  const parts = bbox.split(",").map((part) => Number(part));
+  if (parts.length !== 4 || parts.some((part) => Number.isNaN(part))) {
+    return bbox;
+  }
+  const decimals = zoom == null ? 2 : zoom <= 3 ? 1 : zoom <= 5 ? 2 : zoom <= 8 ? 3 : 4;
+  return parts.map((part) => roundMapCoordinate(part, decimals).toFixed(decimals)).join(",");
+}
+
+function buildMapScopeCacheKey(params: MapRequestParams, normalizedBbox?: string): string {
+  const query = new URLSearchParams();
+  if (params.visualMode) query.set("visual_mode", params.visualMode);
+  if (params.mediaType) query.set("media_type", params.mediaType);
+  if (params.analysisStatus) query.set("analysis_status", params.analysisStatus);
+  if (params.tripName) query.set("trip_name", params.tripName);
+  if (params.country) query.set("country", params.country);
+  if (params.region) query.set("region", params.region);
+  if (params.city) query.set("city", params.city);
+  if (params.tag) query.set("tag", params.tag);
+  if (params.dateFrom) query.set("date_from", params.dateFrom);
+  if (params.dateTo) query.set("date_to", params.dateTo);
+  const zoomBucket = params.zoom == null
+    ? "0"
+    : params.visualMode === "fills"
+      ? (params.zoom >= 6 ? "detail" : "world")
+      : String(Math.round(params.zoom));
+  query.set("zoom_bucket", zoomBucket);
+  if (normalizedBbox) {
+    query.set("bbox_hint", normalizedBbox);
+  }
+  return `photohunting:mapscope:${MAP_CACHE_VERSION}:${query.toString()}`;
+}
+
+function normalizeMapPoint(value: unknown) {
+  const payload = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  return {
+    media_id: typeof payload.media_id === "string" ? payload.media_id : "",
+    latitude: typeof payload.latitude === "number" ? payload.latitude : 0,
+    longitude: typeof payload.longitude === "number" ? payload.longitude : 0,
+    cluster_size: typeof payload.cluster_size === "number" ? payload.cluster_size : undefined,
+    thumbnail: typeof payload.thumbnail === "string" ? payload.thumbnail : null,
+    caption: typeof payload.caption === "string" ? payload.caption : null,
+    date: typeof payload.date === "string" ? payload.date : null,
+    media_type: typeof payload.media_type === "string" ? payload.media_type : "image",
+    tags: Array.isArray(payload.tags) ? payload.tags.filter((item): item is string => typeof item === "string") : [],
+    location: typeof payload.location === "string" ? payload.location : null,
+    trip_name: typeof payload.trip_name === "string" ? payload.trip_name : null,
+  };
+}
+
+function normalizeMapRoute(value: unknown) {
+  const payload = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  return {
+    trip_name: typeof payload.trip_name === "string" ? payload.trip_name : "Trip",
+    media_ids: Array.isArray(payload.media_ids) ? payload.media_ids.filter((item): item is string => typeof item === "string") : [],
+    coordinates: Array.isArray(payload.coordinates)
+      ? payload.coordinates
+          .map((pair) => (
+            Array.isArray(pair)
+            && pair.length >= 2
+            && typeof pair[0] === "number"
+            && typeof pair[1] === "number"
+              ? [pair[0], pair[1]] as [number, number]
+              : null
+          ))
+          .filter((pair): pair is [number, number] => Boolean(pair))
+      : [],
+  };
+}
+
+function normalizeMapOverlay(value: unknown) {
+  const payload = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  return {
+    id: typeof payload.id === "string" ? payload.id : `overlay-${Math.random().toString(36).slice(2, 8)}`,
+    kind: typeof payload.kind === "string" ? payload.kind : "country",
+    label: typeof payload.label === "string" ? payload.label : "Unknown place",
+    subtitle: typeof payload.subtitle === "string" ? payload.subtitle : null,
+    count: typeof payload.count === "number" ? payload.count : 0,
+    latitude: typeof payload.latitude === "number" ? payload.latitude : 0,
+    longitude: typeof payload.longitude === "number" ? payload.longitude : 0,
+    polygon: Array.isArray(payload.polygon)
+      ? payload.polygon
+          .map((pair) => (
+            Array.isArray(pair)
+            && pair.length >= 2
+            && typeof pair[0] === "number"
+            && typeof pair[1] === "number"
+              ? [pair[0], pair[1]] as [number, number]
+              : null
+          ))
+          .filter((pair): pair is [number, number] => Boolean(pair))
+      : [],
+    bounds: Array.isArray(payload.bounds)
+      ? payload.bounds
+          .map((pair) => (
+            Array.isArray(pair)
+            && pair.length >= 2
+            && typeof pair[0] === "number"
+            && typeof pair[1] === "number"
+              ? [pair[0], pair[1]] as [number, number]
+              : null
+          ))
+          .filter((pair): pair is [number, number] => Boolean(pair))
+      : [],
+    thumbnails: Array.isArray(payload.thumbnails)
+      ? payload.thumbnails.filter((item): item is string => typeof item === "string")
+      : [],
+    sample_media_id: typeof payload.sample_media_id === "string" ? payload.sample_media_id : null,
+    sample_caption: typeof payload.sample_caption === "string" ? payload.sample_caption : null,
+    sample_date: typeof payload.sample_date === "string" ? payload.sample_date : null,
+    sample_trip_name: typeof payload.sample_trip_name === "string" ? payload.sample_trip_name : null,
+    sample_city: typeof payload.sample_city === "string" ? payload.sample_city : null,
+    sample_country: typeof payload.sample_country === "string" ? payload.sample_country : null,
+    photos: Array.isArray(payload.photos)
+      ? payload.photos
+          .map((photo) => {
+            const item = photo && typeof photo === "object" ? photo as Record<string, unknown> : {};
+            return {
+              media_id: typeof item.media_id === "string" ? item.media_id : "",
+              thumbnail: typeof item.thumbnail === "string" ? item.thumbnail : null,
+              caption: typeof item.caption === "string" ? item.caption : null,
+              date: typeof item.date === "string" ? item.date : null,
+              trip_name: typeof item.trip_name === "string" ? item.trip_name : null,
+              city: typeof item.city === "string" ? item.city : null,
+              country: typeof item.country === "string" ? item.country : null,
+            };
+          })
+          .filter((photo) => Boolean(photo.media_id || photo.thumbnail))
+      : [],
+  };
+}
+
+function normalizeMapResponse(value: unknown): MapResponse {
+  const payload = value && typeof value === "object" ? value as Partial<MapResponse> : {};
+  return {
+    points: Array.isArray(payload.points) ? payload.points.map(normalizeMapPoint) : [],
+    routes: Array.isArray(payload.routes) ? payload.routes.map(normalizeMapRoute) : [],
+    overlays: Array.isArray(payload.overlays) ? payload.overlays.map(normalizeMapOverlay) : [],
+    stats: payload.stats && typeof payload.stats === "object"
+      ? {
+          countries: typeof payload.stats.countries === "number" ? payload.stats.countries : 0,
+          cities: typeof payload.stats.cities === "number" ? payload.stats.cities : 0,
+          photos: typeof payload.stats.photos === "number" ? payload.stats.photos : 0,
+        }
+      : undefined,
+  };
+}
+
+function readCachedMapResponse(cacheKey: string, maxAgeMs: number): MapResponse | null {
+  try {
+    const cached = window.sessionStorage.getItem(cacheKey);
+    if (!cached) {
+      return null;
+    }
+    const payload = JSON.parse(cached) as CachedMapPayload;
+    if (!payload.savedAt || !payload.data) {
+      return null;
+    }
+    if (Date.now() - payload.savedAt > maxAgeMs) {
+      return null;
+    }
+    return normalizeMapResponse(payload.data);
+  } catch {
+    return null;
+  }
+}
+
+function readStaleCachedMapResponse(cacheKey: string): MapResponse | null {
+  try {
+    const cached = window.sessionStorage.getItem(cacheKey);
+    if (!cached) {
+      return null;
+    }
+    const payload = JSON.parse(cached) as CachedMapPayload;
+    return payload.data ? normalizeMapResponse(payload.data) : null;
+  } catch {
+    return null;
+  }
+}
 
 function resolveApiBase(): string {
   const configuredBase = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
@@ -8,6 +225,10 @@ function resolveApiBase(): string {
     return configuredBase.replace(/\/$/, "");
   }
   if (typeof window !== "undefined") {
+    const hostnameOverride = HOSTNAME_API_BASE_OVERRIDES[window.location.hostname.toLowerCase()];
+    if (hostnameOverride) {
+      return hostnameOverride;
+    }
     return `${window.location.origin}/api`;
   }
   return "http://localhost:8000/api";
@@ -26,12 +247,14 @@ export async function fetchTVHome(params?: {
   recentLimit?: number;
   tripLimit?: number;
   tripOffset?: number;
+  randomSeed?: number;
   analysisStatus?: string;
 }, signal?: AbortSignal): Promise<TVHomeResponse> {
   const query = new URLSearchParams();
   if (params?.recentLimit) query.set("recent_limit", String(params.recentLimit));
   if (params?.tripLimit) query.set("trip_limit", String(params.tripLimit));
   if (params?.tripOffset) query.set("trip_offset", String(params.tripOffset));
+  if (params?.randomSeed !== undefined) query.set("random_seed", String(params.randomSeed));
   if (params?.analysisStatus) query.set("analysis_status", params.analysisStatus);
   const response = await fetch(`${resolveApiBase()}/tv/home?${query.toString()}`, {
     cache: "no-store",
@@ -261,6 +484,42 @@ export async function fetchMediaMonths(params: {
   return months;
 }
 
+export async function fetchWordCloud(params: {
+  limit?: number;
+  mediaType?: string;
+  analysisStatus?: string;
+  tripName?: string;
+  country?: string;
+  region?: string;
+  city?: string;
+  tag?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  bbox?: string;
+}, signal?: AbortSignal): Promise<WordCloudEntry[]> {
+  const query = new URLSearchParams();
+  if (params.limit) query.set("limit", String(params.limit));
+  if (params.mediaType) query.set("media_type", params.mediaType);
+  if (params.analysisStatus) query.set("analysis_status", params.analysisStatus);
+  if (params.tripName) query.set("trip_name", params.tripName);
+  if (params.country) query.set("country", params.country);
+  if (params.region) query.set("region", params.region);
+  if (params.city) query.set("city", params.city);
+  if (params.tag) query.set("tag", params.tag);
+  if (params.dateFrom) query.set("date_from", params.dateFrom);
+  if (params.dateTo) query.set("date_to", params.dateTo);
+  if (params.bbox) query.set("bbox", params.bbox);
+
+  const response = await fetch(`${resolveApiBase()}/media/word-cloud?${query.toString()}`, {
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(`Word cloud request failed with ${response.status}`);
+  }
+  return response.json();
+}
+
 export async function fetchTripSummaries(params: {
   limit?: number;
   mediaType?: string;
@@ -315,22 +574,12 @@ export async function fetchAnalysisStats(signal?: AbortSignal): Promise<Analysis
   return response.json();
 }
 
-export async function fetchMapPoints(params: {
-  bbox?: string;
-  zoom?: number;
-  mediaType?: string;
-  analysisStatus?: string;
-  tripName?: string;
-  country?: string;
-  region?: string;
-  city?: string;
-  tag?: string;
-  dateFrom?: string;
-  dateTo?: string;
-}, signal?: AbortSignal): Promise<MapResponse> {
+export async function fetchMapPoints(params: MapRequestParams, signal?: AbortSignal): Promise<MapResponse> {
   const query = new URLSearchParams();
-  if (params.bbox) query.set("bbox", params.bbox);
-  if (params.zoom) query.set("zoom", String(params.zoom));
+  const normalizedBbox = normalizeMapBboxForCache(params.bbox, params.zoom, params.visualMode);
+  if (normalizedBbox) query.set("bbox", normalizedBbox);
+  if (params.zoom != null) query.set("zoom", String(params.zoom));
+  if (params.visualMode) query.set("visual_mode", params.visualMode);
   if (params.mediaType) query.set("media_type", params.mediaType);
   if (params.analysisStatus) query.set("analysis_status", params.analysisStatus);
   if (params.tripName) query.set("trip_name", params.tripName);
@@ -341,11 +590,62 @@ export async function fetchMapPoints(params: {
   if (params.dateFrom) query.set("date_from", params.dateFrom);
   if (params.dateTo) query.set("date_to", params.dateTo);
 
-  const response = await fetch(`${resolveApiBase()}/map/points?${query.toString()}`, { cache: "no-store", signal });
-  if (!response.ok) {
-    throw new Error(`Map request failed with ${response.status}`);
+  const cacheKey = `photohunting:map:${MAP_CACHE_VERSION}:${query.toString()}`;
+  const scopeCacheKey = buildMapScopeCacheKey(params, normalizedBbox);
+  const cacheTtlMs = params.visualMode === "fills" ? 120_000 : 30_000;
+  const freshCached = readCachedMapResponse(cacheKey, cacheTtlMs);
+  if (freshCached) {
+    return freshCached;
   }
-  return response.json();
+
+  const requestController = new AbortController();
+  let timedOut = false;
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    requestController.abort();
+  }, MAP_FETCH_TIMEOUT_MS);
+  const abortHandler = () => {
+    requestController.abort();
+  };
+
+  if (signal) {
+    if (signal.aborted) {
+      window.clearTimeout(timeoutId);
+      throw new DOMException("Aborted", "AbortError");
+    }
+    signal.addEventListener("abort", abortHandler, { once: true });
+  }
+
+  try {
+    const response = await fetch(`${resolveApiBase()}/map/points?${query.toString()}`, {
+      cache: "no-store",
+      signal: requestController.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Map request failed with ${response.status}`);
+    }
+    const result = normalizeMapResponse(await response.json());
+    try {
+      const payload = JSON.stringify({ savedAt: Date.now(), data: result });
+      window.sessionStorage.setItem(cacheKey, payload);
+      window.sessionStorage.setItem(scopeCacheKey, payload);
+    } catch {}
+    return result;
+  } catch (error) {
+    if (timedOut) {
+      const staleCached = readStaleCachedMapResponse(cacheKey)
+        ?? readCachedMapResponse(scopeCacheKey, MAP_SCOPE_CACHE_TTL_MS)
+        ?? readStaleCachedMapResponse(scopeCacheKey);
+      if (staleCached) {
+        return staleCached;
+      }
+      throw new Error("Map request timed out");
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeoutId);
+    signal?.removeEventListener("abort", abortHandler);
+  }
 }
 
 export async function fetchMedia(mediaId: string, signal?: AbortSignal): Promise<MediaDetail> {

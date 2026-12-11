@@ -24,9 +24,9 @@ from app.api.tv import router as tv_router
 from app.api.deps import get_vector_store
 from app.core.config import get_settings
 from app.db.session import Base, SessionLocal, engine, ensure_sqlite_indexes, ensure_sqlite_schema
-from app.models import MediaItem
 from app.services.demo_seed import seed_demo_data
 from app.services.dlna import DLNAManager
+from app.services.previews import ensure_preview_cache_dir
 from app.services.summary_store import (
     ensure_materialized_summary_schema,
     has_active_analysis_workers,
@@ -92,9 +92,27 @@ async def _background_sqlite_maintenance_loop(settings) -> None:
                 logger.exception("Background SQLite maintenance failed")
 
 
+async def _background_startup_map_prewarm() -> None:
+    await asyncio.sleep(2)
+    try:
+        def _run_prewarm() -> None:
+            with SessionLocal() as db:
+                prewarm_runtime_caches(db, include_map=True)
+
+        await asyncio.to_thread(_run_prewarm)
+    except OperationalError as exc:
+        if not _is_transient_sqlite_lock(exc):
+            logger.exception("Background startup atlas prewarm failed")
+        else:
+            logger.warning("Skipping startup atlas prewarm because the database is locked: %s", exc)
+    except Exception:
+        logger.exception("Background startup atlas prewarm failed")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     settings = get_settings()
+    ensure_preview_cache_dir(settings)
     dlna_manager = DLNAManager(settings)
     if _should_run_sqlite_startup_maintenance(settings):
         Base.metadata.create_all(bind=engine)
@@ -126,23 +144,27 @@ async def lifespan(_: FastAPI):
         if settings.seed_demo_data:
             seed_demo_data(db, settings)
         if vector_store.is_available():
-            for item in db.query(MediaItem).all():
-                vector_store.upsert_media(item)
-                vector_store.upsert_segments(item)
-        if settings.summary_prewarm_enabled:
-            try:
-                prewarm_runtime_caches(db)
-            except OperationalError as exc:
-                if not _is_transient_sqlite_lock(exc):
-                    raise
-                logger.warning("Skipping startup prewarm because the database is locked: %s", exc)
+            # Do not perform full-library vector upserts during startup.
+            # This can stall normal-profile boot on large libraries and makes
+            # the API appear hung. Vector sync should happen incrementally
+            # during ingestion/analysis workflows.
+            logger.info("Vector store available; skipping full startup vector backfill")
     dlna_manager.start()
     maintenance_task = None
+    startup_map_prewarm_task = None
     if settings.database_url.startswith("sqlite:///") and (
         settings.summary_prewarm_enabled or settings.sqlite_optimize_interval_seconds > 0
     ):
         maintenance_task = asyncio.create_task(_background_sqlite_maintenance_loop(settings))
+    if settings.database_url.startswith("sqlite:///") and settings.summary_prewarm_enabled:
+        startup_map_prewarm_task = asyncio.create_task(_background_startup_map_prewarm())
     yield
+    if startup_map_prewarm_task is not None:
+        startup_map_prewarm_task.cancel()
+        try:
+            await startup_map_prewarm_task
+        except asyncio.CancelledError:
+            pass
     if maintenance_task is not None:
         maintenance_task.cancel()
         try:
@@ -164,6 +186,18 @@ def build_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def frontend_cache_policy(request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        if path.startswith("/_next/static/"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        elif not path.startswith(settings.api_prefix) and response.headers.get("content-type", "").startswith("text/html"):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        return response
+
     app.include_router(health_router, prefix=settings.api_prefix)
     app.include_router(analysis_router, prefix=settings.api_prefix)
     app.include_router(dlna_router)
@@ -180,7 +214,10 @@ def build_app() -> FastAPI:
         @app.get("/tv/", include_in_schema=False)
         def tv_root():
             tv_page = static_frontend_dir / "tv.html"
-            return FileResponse(tv_page if tv_page.exists() else static_frontend_dir / "index.html")
+            return FileResponse(
+                tv_page if tv_page.exists() else static_frontend_dir / "index.html",
+                headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+            )
 
         app.mount("/", StaticFiles(directory=static_frontend_dir, html=True), name="frontend")
     else:

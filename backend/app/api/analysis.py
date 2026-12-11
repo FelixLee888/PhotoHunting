@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_analysis_queue_service
@@ -54,10 +54,11 @@ def claim_analysis_job(
 def submit_analysis_result(
     media_id: str,
     body: AnalysisResultRequest,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     service: AnalysisQueueService = Depends(get_analysis_queue_service),
 ):
-    return service.submit_result(db, media_id=media_id, body=body)
+    return service.submit_result(db, media_id=media_id, body=body, background_tasks=background_tasks)
 
 
 @router.post("/heartbeat/{worker_id}", response_model=AnalysisHeartbeatResponse)

@@ -2,9 +2,27 @@
 
 Photo Hunting is a local-first multimodal photo and video discovery system built with FastAPI, Next.js, SQLite, and Qdrant. It combines semantic search, metadata filters, transcript/OCR indexing, and an interactive geographic media map inspired by Google Photos and Apple Photos.
 
+## Documentation index
+
+- [Feature catalog](docs/FEATURES.md)
+- [Latest updates](docs/LATEST_UPDATES.md)
+- [API overview](docs/API_OVERVIEW.md)
+- [Operations runbook](docs/OPERATIONS.md)
+- [Engineering memory bank](docs/memory/README.md)
+
+## Latest highlights (April 2026)
+
+- Geo Map atlas mode now rotates photo-filled country overlays with per-visit randomized, trip-diverse photo decks.
+- TV playback includes 4K-safe preview rendering (`/preview/tv`), random playback toggle, random background MP3 tracks, and album paging (`Show next 20`).
+- Materialized summary tables and runtime prewarm flow speed up timeline/trips/stats and TV home queries.
+- Background SQLite maintenance (`PRAGMA optimize` + `ANALYZE`) and map response caching reduce repeated query cost on NAS hardware.
+- SSD-ready runtime paths, bounded SQLite pooling, batched summary maintenance, and preview warming keep browsing responsive while analysis is active.
+- Trip/location backfill utilities are available in `scripts/` for repairing old metadata and improving map coverage.
+
 The current production-oriented setup is a split architecture tuned for low-power NAS hardware:
 
-- `Felix-TS-230` scans local media, extracts EXIF/core metadata, and serves the app
+- `Felix-TS-228` runs a lightweight scanner that walks and hashes its photo library locally
+- `Felix-TS-230` validates scanner manifests, extracts EXIF/core metadata through a read-only NFS mount, owns SQLite, and serves the app
 - your Mac runs the open-source Florence-2 image worker
 - the Mac worker writes rich image metadata back into the NAS-hosted PhotoHunting database through the API
 
@@ -22,11 +40,10 @@ The current production-oriented setup is a split architecture tuned for low-powe
 
 ```mermaid
 flowchart LR
-    A["Felix-TS-230 local photo folders"] --> B["NAS ingestion scan"]
-    B --> C["EXIF and file metadata extraction"]
-    B --> D["Path and GPS geo inference"]
-    C --> E["SQLite metadata store on NAS"]
-    D --> E
+    A["Felix-TS-228 photo folders"] --> B["Local stat + SHA-256 scanner"]
+    B --> C["Authenticated manifest batches"]
+    C --> D["TS-230 EXIF and GPS extraction over read-only NFS"]
+    D --> E["SQLite metadata store on TS-230"]
     E --> F["FastAPI analysis queue APIs"]
     F --> G["Mac Florence-2 worker"]
     G --> H["AI captions, OCR, tags, objects"]
@@ -174,6 +191,24 @@ npm run dev
    ```
 
 The worker claims pending image jobs from the NAS, downloads each image via `/api/media/{id}/stream`, runs Florence-2 locally on your Mac, and posts normalized AI metadata back through `/api/analysis/results/{id}`.
+
+For a photo library hosted on `Felix-TS-228`, use the [TS-228 scanner](agents/ts228-scanner/README.md) instead of recursively hashing the mounted library on TS-230. The scanner probes first, hashes new or changed photos locally, and resumes from a persistent checkpoint.
+
+### Optional Qwen3.5 image worker (Apple Silicon)
+
+Qwen3.5-2B produces more detailed captions than Florence-2-base-ft in a small local travel-photo test, but takes longer per image. Run it in a **separate** Python environment with `mlx-vlm`, `httpx`, `Pillow`, and `pillow-heif`; do not replace the Florence environment. The current Python 3.15 benchmark environment and downloaded model can be used for a one-job pilot:
+
+```bash
+cd /Users/felixlee/Documents/PhotoHunting
+/private/tmp/photohunting-model-benchmark-venv/bin/python scripts/florence_worker.py \
+  --engine qwen-mlx \
+  --model-path /private/tmp/photohunting-models/Qwen3.5-2B-4bit \
+  --api-base-url http://felix-ts-230:8000/api \
+  --analysis-profile balanced \
+  --limit 1 --once
+```
+
+Omit `--model-path` to let MLX-VLM obtain `mlx-community/Qwen3.5-2B-4bit` from Hugging Face in a persistent environment. The `/private/tmp` paths above are temporary and may disappear after a reboot. Qwen defaults to 1024-pixel inputs and processes only pending/failed jobs, so selecting it does **not** automatically re-analyze completed photos. `--analysis-profile full` adds a second pass for visible text; Qwen does not currently provide Florence's separate object-detection output. Use `--reprocess-completed` only when deliberately ready for a large re-analysis workload. Do not run the Qwen and Florence workers concurrently against the same pending queue during the pilot.
 
 ## Analysis queue APIs
 

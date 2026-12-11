@@ -67,11 +67,7 @@ class GeminiEmbeddingProvider:
             return self.fallback.embed_document(text)
 
         headers = {"x-goog-api-key": self.settings.gemini_api_key}
-        candidate_models = [self.settings.gemini_embedding_model]
-        if self.settings.gemini_embedding_model != "gemini-embedding-001":
-            candidate_models.append("gemini-embedding-001")
-
-        for model_name in candidate_models:
+        for model_name in [self.settings.gemini_embedding_model]:
             endpoint = self.settings.gemini_embedding_endpoint_template.format(model=model_name)
             payload = {
                 "content": {"parts": [{"text": text}]},

@@ -2,8 +2,8 @@
 
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
-import { fetchAnalysisStats, fetchLibraryStats, fetchMapPoints, fetchMedia, fetchMediaMonths, fetchRecentMedia, fetchScanStatus, fetchTripSummaries, searchMedia } from "../lib/api";
-import type { AnalysisStats, LibraryStats, LibraryYear, MapResponse, MediaCard, MediaDetail, ScanStatus, SearchRequest, TimelineMonth, TripSummary, YearMediaGroup } from "../lib/types";
+import { fetchAnalysisStats, fetchLibraryStats, fetchMapPoints, fetchMedia, fetchMediaMonths, fetchRecentMedia, fetchScanStatus, fetchTripSummaries, fetchWordCloud, searchMedia } from "../lib/api";
+import type { AnalysisStats, LibraryStats, LibraryYear, MapResponse, MediaCard, MediaDetail, ScanStatus, SearchRequest, TimelineMonth, TripSummary, WordCloudEntry, YearMediaGroup } from "../lib/types";
 import { DiscoveryMap } from "./DiscoveryMap";
 import { InspectorDrawer } from "./InspectorDrawer";
 import { ResultGrid } from "./ResultGrid";
@@ -16,6 +16,7 @@ const BROWSE_LIMIT = 180;
 const BROWSE_OVERVIEW_LIMIT = 50;
 const MONTH_INITIAL_LIMIT = 30;
 const TRIP_INITIAL_LIMIT = 50;
+const MAP_VIEWPORT_SETTLE_MS = 250;
 type ScrubberItem = {
   key: string;
   label: string;
@@ -91,7 +92,7 @@ function basename(value: string | null | undefined): string | null {
     return null;
   }
   const parts = value.split(/[\\/]/).filter(Boolean);
-  return parts.at(-1) ?? value;
+  return parts.length ? (parts[parts.length - 1] ?? value) : value;
 }
 
 function formatTripDate(value: string | null | undefined): string | null {
@@ -185,11 +186,41 @@ function SparkStatusIcon({ status }: { status: string }) {
   );
 }
 
+function MapThemeIcon({ mode }: { mode: "day" | "night" }) {
+  if (mode === "day") {
+    return (
+      <svg aria-hidden="true" className="mapThemeIconSvg" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" fill="none" r="4.2" stroke="currentColor" strokeWidth="1.8" />
+        <path
+          d="M12 2.8v3.1M12 18.1v3.1M21.2 12h-3.1M5.9 12H2.8M18.5 5.5l-2.2 2.2M7.7 16.3l-2.2 2.2M18.5 18.5l-2.2-2.2M7.7 7.7 5.5 5.5"
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeWidth="1.8"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <svg aria-hidden="true" className="mapThemeIconSvg" viewBox="0 0 24 24">
+      <path
+        d="M16.8 15.4a7.5 7.5 0 0 1-8.2-10.2 7.9 7.9 0 1 0 10.2 10.2 7.1 7.1 0 0 1-2 .3Z"
+        fill="none"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.8"
+      />
+    </svg>
+  );
+}
+
 export function PhotoHuntingDashboard() {
   const [query, setQuery] = useState("");
   const [mediaType, setMediaType] = useState("");
   const [aiCompletedOnly, setAiCompletedOnly] = useState(true);
-  const [activePane, setActivePane] = useState<"photos" | "map" | "details" | "trips">("photos");
+  const [activePane, setActivePane] = useState<"photos" | "map" | "details" | "trips" | "word-cloud">("photos");
   const [gridDensity, setGridDensity] = useState<"comfortable" | "compact">("compact");
   const [showSidebarPanel, setShowSidebarPanel] = useState(false);
   const [showInfoPanel, setShowInfoPanel] = useState(false);
@@ -204,6 +235,8 @@ export function PhotoHuntingDashboard() {
   const [yearStart, setYearStart] = useState(START_YEAR);
   const [yearEnd, setYearEnd] = useState(END_YEAR);
   const [showRoutes, setShowRoutes] = useState(true);
+  const [mapVisualMode, setMapVisualMode] = useState<"markers" | "fills">("fills");
+  const [mapThemeMode, setMapThemeMode] = useState<"day" | "night">("night");
   const [libraryStats, setLibraryStats] = useState<LibraryStats | null>(null);
   const [libraryYears, setLibraryYears] = useState<LibraryYear[]>([]);
   const [timelineMonths, setTimelineMonths] = useState<TimelineMonth[]>([]);
@@ -212,6 +245,7 @@ export function PhotoHuntingDashboard() {
   const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null);
   const [analysisStats, setAnalysisStats] = useState<AnalysisStats | null>(null);
   const [tripSummaries, setTripSummaries] = useState<TripSummary[]>([]);
+  const [wordCloudEntries, setWordCloudEntries] = useState<WordCloudEntry[]>([]);
   const [results, setResults] = useState<MediaCard[]>([]);
   const [yearGroups, setYearGroups] = useState<YearMediaGroup[]>([]);
   const [resultMode, setResultMode] = useState<"browse" | "search">("browse");
@@ -230,29 +264,33 @@ export function PhotoHuntingDashboard() {
   const [scanStatusLoading, setScanStatusLoading] = useState(true);
   const [analysisStatusLoading, setAnalysisStatusLoading] = useState(true);
   const [tripsLoading, setTripsLoading] = useState(false);
+  const [wordCloudLoading, setWordCloudLoading] = useState(false);
   const [resultsError, setResultsError] = useState<string | null>(null);
   const [mapError, setMapError] = useState<string | null>(null);
   const [statsError, setStatsError] = useState<string | null>(null);
   const [scanStatusError, setScanStatusError] = useState<string | null>(null);
   const [analysisStatusError, setAnalysisStatusError] = useState<string | null>(null);
   const [tripsError, setTripsError] = useState<string | null>(null);
-  const [mapResponse, setMapResponse] = useState<MapResponse>({ points: [], routes: [] });
+  const [wordCloudError, setWordCloudError] = useState<string | null>(null);
+  const [mapResponse, setMapResponse] = useState<MapResponse>({ points: [], routes: [], overlays: [] });
   const [timelineHoverTop, setTimelineHoverTop] = useState<number | null>(null);
+  const [timelineScrubberPreview, setTimelineScrubberPreview] = useState<{ label: string; progress: number; kind: ScrubberItem["kind"] } | null>(null);
   const [scrubberDragging, setScrubberDragging] = useState(false);
   const [visibleTimelineMonthKey, setVisibleTimelineMonthKey] = useState<string | null>(null);
   const [visibleTimelineYear, setVisibleTimelineYear] = useState<number | null>(null);
   const browseLoadMoreRef = useRef<HTMLDivElement | null>(null);
   const browseLoadControllerRef = useRef<AbortController | null>(null);
   const scrubberTrackRef = useRef<HTMLDivElement | null>(null);
+  const mapViewportTimeoutRef = useRef<number | null>(null);
+  const pendingMapViewportRef = useRef<{ bbox: string; zoom: number } | null>(null);
   const scrubberFadeTimeoutRef = useRef<number | null>(null);
   const scrubberPreviewKeyRef = useRef<string | null>(null);
-  const focusInputFrameRef = useRef<number | null>(null);
   const themeImageRef = useRef<HTMLImageElement | null>(null);
   const boundedYearStart = Math.min(yearStart, yearEnd);
   const boundedYearEnd = Math.max(yearStart, yearEnd);
-  const timelineMinYear = libraryYears.at(-1)?.year ?? START_YEAR;
+  const timelineMinYear = libraryYears.length ? libraryYears[libraryYears.length - 1]?.year ?? START_YEAR : START_YEAR;
   const timelineMaxYear = libraryYears[0]?.year ?? END_YEAR;
-  const resetTimelineMinYear = libraryYears.at(-1)?.year ?? libraryStats?.available_years?.at(-1)?.year ?? START_YEAR;
+  const resetTimelineMinYear = (libraryYears.length ? libraryYears[libraryYears.length - 1]?.year : undefined) ?? ((libraryStats?.available_years?.length ?? 0) > 0 ? libraryStats?.available_years?.[libraryStats.available_years.length - 1]?.year : undefined) ?? START_YEAR;
   const resetTimelineMaxYear = libraryYears[0]?.year ?? libraryStats?.available_years?.[0]?.year ?? END_YEAR;
   const analysisStatus = aiCompletedOnly ? "completed" : null;
   const selectedBrowseYearEntry = useMemo(
@@ -286,30 +324,23 @@ export function PhotoHuntingDashboard() {
   const activeBrowseLimit = browseMonthKey ? MONTH_INITIAL_LIMIT : activeTripName ? TRIP_INITIAL_LIMIT : BROWSE_LIMIT;
   const themeSource = selectedDetail?.thumbnail_url ?? results[0]?.thumbnail_url ?? null;
 
-  const focusSearchInput = useCallback(() => {
-    if (focusInputFrameRef.current !== null) {
-      window.cancelAnimationFrame(focusInputFrameRef.current);
-    }
-    focusInputFrameRef.current = window.requestAnimationFrame(() => {
-      focusInputFrameRef.current = null;
-      document.getElementById("query")?.focus();
-    });
-  }, []);
-
-  const buildSearchRequest = useCallback((nextQuery: string): SearchRequest => ({
-    query: nextQuery.trim(),
-    media_type: mediaType || null,
-    analysis_status: analysisStatus,
-    trip_name: activeTripName,
-    tags: tag ? [tag] : [],
-    country: country || null,
-    city: city || null,
-    bbox: bbox ?? null,
-    date_from: `${boundedYearStart}-01-01`,
-    date_to: `${boundedYearEnd}-12-31`,
-    offset: 0,
-    limit: 18,
-  }), [activeTripName, analysisStatus, bbox, boundedYearEnd, boundedYearStart, city, country, mediaType, tag]);
+  const buildSearchRequest = useCallback((nextQuery: string, options?: { tagOverride?: string | null }): SearchRequest => {
+    const effectiveTag = options?.tagOverride !== undefined ? options.tagOverride : tag;
+    return {
+      query: nextQuery.trim(),
+      media_type: mediaType || null,
+      analysis_status: analysisStatus,
+      trip_name: activeTripName,
+      tags: effectiveTag ? [effectiveTag] : [],
+      country: country || null,
+      city: city || null,
+      bbox: bbox ?? null,
+      date_from: `${boundedYearStart}-01-01`,
+      date_to: `${boundedYearEnd}-12-31`,
+      offset: 0,
+      limit: 18,
+    };
+  }, [activeTripName, analysisStatus, bbox, boundedYearEnd, boundedYearStart, city, country, mediaType, tag]);
 
   const searchIsDirty = useMemo(() => {
     if (!activeSearchRequest) {
@@ -343,18 +374,57 @@ export function PhotoHuntingDashboard() {
     return `Showing ${COUNT_FORMATTER.format(displayedCount)} photos from ${browseYear}.`;
   }, [activeTripName, activeTripPhotoCount, browseMonthKey, browseYear, selectedBrowseMonthEntry, selectedBrowseYearEntry]);
 
+  const mapRequestParams = useMemo<Parameters<typeof fetchMapPoints>[0]>(() => {
+    const activeBrowseRange = browseMonthKey
+      ? getMonthDateRange(browseMonthKey)
+      : browseYear
+        ? { dateFrom: `${browseYear}-01-01`, dateTo: `${browseYear}-12-31` }
+        : null;
+    const atlasUsesFullLibraryRange = mapVisualMode === "fills";
+
+    return {
+      bbox,
+      zoom: mapZoom,
+      visualMode: mapVisualMode,
+      mediaType,
+      analysisStatus: analysisStatus ?? undefined,
+      tripName: activeTripName ?? undefined,
+      country,
+      city,
+      tag,
+      dateFrom: !atlasUsesFullLibraryRange && resultMode === "browse" && activeBrowseRange
+        ? activeBrowseRange.dateFrom
+        : undefined,
+      dateTo: !atlasUsesFullLibraryRange && resultMode === "browse" && activeBrowseRange
+        ? activeBrowseRange.dateTo
+        : undefined,
+    };
+  }, [activeTripName, analysisStatus, bbox, browseMonthKey, browseYear, city, country, mapVisualMode, mapZoom, mediaType, resultMode, tag]);
+
   const handleViewportChange = useCallback((nextBbox: string, nextZoom: number) => {
     setMapViewportReady(true);
-    setMapZoom((current) => (current === nextZoom ? current : nextZoom));
-    setBbox((current) => (current === nextBbox ? current : nextBbox));
+    pendingMapViewportRef.current = { bbox: nextBbox, zoom: nextZoom };
+    if (mapViewportTimeoutRef.current !== null) {
+      window.clearTimeout(mapViewportTimeoutRef.current);
+    }
+    mapViewportTimeoutRef.current = window.setTimeout(() => {
+      const pendingViewport = pendingMapViewportRef.current;
+      mapViewportTimeoutRef.current = null;
+      if (!pendingViewport) {
+        return;
+      }
+      setMapZoom((current) => (current === pendingViewport.zoom ? current : pendingViewport.zoom));
+      setBbox((current) => (current === pendingViewport.bbox ? current : pendingViewport.bbox));
+    }, MAP_VIEWPORT_SETTLE_MS);
   }, []);
 
-  const handleTimelineHover = useCallback((_label: string, progress: number) => {
+  const handleTimelineHover = useCallback((item: Pick<ScrubberItem, "label" | "progress" | "kind">) => {
     if (scrubberFadeTimeoutRef.current !== null) {
       window.clearTimeout(scrubberFadeTimeoutRef.current);
       scrubberFadeTimeoutRef.current = null;
     }
-    setTimelineHoverTop(progress);
+    setTimelineHoverTop(item.progress);
+    setTimelineScrubberPreview(item);
   }, []);
 
   const clearTimelineHover = useCallback((delayMs = 0) => {
@@ -365,11 +435,13 @@ export function PhotoHuntingDashboard() {
     if (delayMs > 0) {
       scrubberFadeTimeoutRef.current = window.setTimeout(() => {
         setTimelineHoverTop(null);
+        setTimelineScrubberPreview(null);
         scrubberFadeTimeoutRef.current = null;
       }, delayMs);
       return;
     }
     setTimelineHoverTop(null);
+    setTimelineScrubberPreview(null);
   }, []);
 
   const scrollToTimelineAnchor = useCallback((anchorId: string, behavior: ScrollBehavior = "auto") => {
@@ -385,9 +457,6 @@ export function PhotoHuntingDashboard() {
     browseLoadControllerRef.current?.abort();
     if (scrubberFadeTimeoutRef.current !== null) {
       window.clearTimeout(scrubberFadeTimeoutRef.current);
-    }
-    if (focusInputFrameRef.current !== null) {
-      window.cancelAnimationFrame(focusInputFrameRef.current);
     }
     if (themeImageRef.current) {
       themeImageRef.current.onload = null;
@@ -597,7 +666,7 @@ export function PhotoHuntingDashboard() {
     if (!libraryYears.length) {
       return;
     }
-    const minAvailableYear = libraryYears.at(-1)?.year ?? START_YEAR;
+    const minAvailableYear = libraryYears.length ? libraryYears[libraryYears.length - 1]?.year ?? START_YEAR : START_YEAR;
     const maxAvailableYear = libraryYears[0]?.year ?? END_YEAR;
     setYearStart((current) => Math.min(maxAvailableYear, Math.max(minAvailableYear, current)));
     setYearEnd((current) => Math.min(maxAvailableYear, Math.max(minAvailableYear, current)));
@@ -746,6 +815,19 @@ export function PhotoHuntingDashboard() {
     setShowSidebarPanel(false);
   }, []);
 
+  const handleWordCloudSelect = useCallback((word: string) => {
+    const request = buildSearchRequest(word, { tagOverride: word });
+    setTag(word);
+    setQuery(word);
+    setActivePane("photos");
+    setResultMode("search");
+    setActiveSearchRequest(request);
+    setSearchTotalCount(null);
+    setSearchLoadingMore(false);
+    setResultsError(null);
+    setShowSidebarPanel(false);
+  }, [buildSearchRequest]);
+
   const submitSearch = useCallback((nextQuery?: string) => {
     const request = buildSearchRequest(nextQuery ?? query);
     if (!request.query) {
@@ -876,6 +958,55 @@ export function PhotoHuntingDashboard() {
       controller.abort();
     };
   }, [activePane, analysisStatus, boundedYearEnd, boundedYearStart, city, country, mediaType, tag]);
+
+  useEffect(() => {
+    if (activePane !== "word-cloud") {
+      return;
+    }
+
+    const controller = new AbortController();
+    setWordCloudLoading(true);
+    setWordCloudError(null);
+
+    fetchWordCloud(
+      {
+        limit: 120,
+        mediaType,
+        analysisStatus: analysisStatus ?? undefined,
+        tripName: activeTripName ?? undefined,
+        country,
+        city,
+        tag,
+        dateFrom: `${boundedYearStart}-01-01`,
+        dateTo: `${boundedYearEnd}-12-31`,
+        bbox: bbox ?? undefined,
+      },
+      controller.signal,
+    )
+      .then((items) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        startTransition(() => {
+          setWordCloudEntries(items);
+        });
+      })
+      .catch((reason: unknown) => {
+        if (isAbortError(reason)) {
+          return;
+        }
+        setWordCloudError(reason instanceof Error ? reason.message : "Unable to load the word cloud.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setWordCloudLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [activePane, activeTripName, analysisStatus, bbox, boundedYearEnd, boundedYearStart, city, country, mediaType, tag]);
 
   useEffect(() => {
     if (!secondaryDataEnabled) {
@@ -1233,34 +1364,15 @@ export function PhotoHuntingDashboard() {
   }, [activeSearchRequest, resultMode, results, resultsLoading, searchLoadingMore, searchTotalCount]);
 
   useEffect(() => {
-    if (!mapViewportReady) {
+    if (activePane !== "map") {
       return;
     }
     const controller = new AbortController();
     setMapLoading(true);
     setMapError(null);
 
-    const activeBrowseRange = browseMonthKey
-      ? getMonthDateRange(browseMonthKey)
-      : browseYear
-        ? { dateFrom: `${browseYear}-01-01`, dateTo: `${browseYear}-12-31` }
-        : null;
-    const activeDateFrom = resultMode === "browse" && activeBrowseRange ? activeBrowseRange.dateFrom : `${boundedYearStart}-01-01`;
-    const activeDateTo = resultMode === "browse" && activeBrowseRange ? activeBrowseRange.dateTo : `${boundedYearEnd}-12-31`;
-
     fetchMapPoints(
-      {
-        bbox,
-        zoom: mapZoom,
-        mediaType,
-        analysisStatus: analysisStatus ?? undefined,
-        tripName: activeTripName ?? undefined,
-        country,
-        city,
-        tag,
-        dateFrom: activeDateFrom,
-        dateTo: activeDateTo,
-      },
+      mapRequestParams,
       controller.signal,
     )
       .then((mapResult) => {
@@ -1284,7 +1396,13 @@ export function PhotoHuntingDashboard() {
     return () => {
       controller.abort();
     };
-  }, [activeTripName, analysisStatus, bbox, browseMonthKey, browseYear, boundedYearEnd, boundedYearStart, city, country, mapViewportReady, mapZoom, mediaType, resultMode, tag]);
+  }, [activePane, mapRequestParams]);
+
+  useEffect(() => () => {
+    if (mapViewportTimeoutRef.current !== null) {
+      window.clearTimeout(mapViewportTimeoutRef.current);
+    }
+  }, []);
 
   useEffect(() => {
     if (!selectedId) {
@@ -1334,8 +1452,10 @@ export function PhotoHuntingDashboard() {
         ? activeTripPhotoCount
       : results.length;
   const mapSummary = mapLoading
-    ? "Loading visible map points..."
-    : `${COUNT_FORMATTER.format(mapResponse.points.length)} points in the current view`;
+    ? "Loading mapped memories..."
+    : mapVisualMode === "fills"
+      ? `${COUNT_FORMATTER.format(mapResponse.overlays?.filter((overlay) => overlay.kind === "city").length ?? 0)} city photo clusters`
+      : `${COUNT_FORMATTER.format(mapResponse.points?.length ?? 0)} points in the current view`;
   const timelineYears = useMemo(() => libraryYears.map((entry) => entry.year), [libraryYears]);
   const activeTimelineYear = browseYear ?? visibleTimelineYear ?? formatYear(selectedDetail?.date_taken ?? results[0]?.date_taken ?? null);
   const activeTimelineMonthKey = browseYear
@@ -1369,6 +1489,7 @@ export function PhotoHuntingDashboard() {
     [activeScrubberKey, scrubberItems],
   );
   const scrubberHandleProgress = timelineHoverTop ?? activeScrubberItem?.progress ?? 0.5;
+  const scrubberBubbleItem = timelineScrubberPreview ?? activeScrubberItem;
   const applyScrubberSelection = useCallback((item: ScrubberItem) => {
     scrubberPreviewKeyRef.current = null;
     if (item.kind === "year") {
@@ -1404,7 +1525,7 @@ export function PhotoHuntingDashboard() {
       return;
     }
     scrubberPreviewKeyRef.current = item.key;
-    handleTimelineHover(item.label, item.progress);
+    handleTimelineHover(item);
     scrollToTimelineAnchor(item.anchorId, "auto");
   }, [handleTimelineHover, resolveScrubberItem, scrollToTimelineAnchor]);
   const handleScrubberPointerDown = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1484,7 +1605,11 @@ export function PhotoHuntingDashboard() {
     analysisStats?.failed != null ? `Failed: ${COUNT_FORMATTER.format(analysisStats.failed)}` : null,
     analysisStats?.stale_claims != null ? `Stale claims: ${COUNT_FORMATTER.format(analysisStats.stale_claims)}` : null,
   ].filter(Boolean) as string[];
-  const surfaceError = pageError;
+  const wordCloudSummary = wordCloudLoading
+    ? "Collecting AI tags..."
+    : `${COUNT_FORMATTER.format(wordCloudEntries.length)} words ready to explore`;
+  const wordCloudMaxCount = wordCloudEntries[0]?.count ?? 1;
+  const surfaceError = activePane === "word-cloud" ? wordCloudError : pageError;
   const photoSummary = resultsLoading
     ? "Loading..."
     : resultMode === "search"
@@ -1494,8 +1619,10 @@ export function PhotoHuntingDashboard() {
         : `${COUNT_FORMATTER.format(results.length)} photos in view`;
   const searchPlaceholder = searchMode === "ai" ? "Ask anything about your memories..." : "Search by date, place, or person...";
 
+  const atlasLayoutActive = activePane === "map" && mapVisualMode === "fills";
+
   return (
-    <main className={`gpShell memoryStreamShell ${searchMode === "ai" ? "aiSearchMode" : "classicSearchMode"}`}>
+    <main className={`gpShell memoryStreamShell ${searchMode === "ai" ? "aiSearchMode" : "classicSearchMode"} ${atlasLayoutActive ? "atlasLayoutActive" : ""}`}>
       <header className="gpTopBar memoryTopBar">
         <div className="gpBrand">
           <img
@@ -1611,16 +1738,15 @@ export function PhotoHuntingDashboard() {
             <span className="memoryRailLabel">Timeline</span>
           </button>
           <button
-            className={`memoryRailItem ${resultMode === "search" ? "active" : ""}`}
+            className={`memoryRailItem ${activePane === "word-cloud" ? "active" : ""}`}
             onClick={() => {
-              setActivePane("photos");
-              focusSearchInput();
+              setActivePane("word-cloud");
               setShowSidebarPanel(false);
             }}
             type="button"
           >
-            <span className="memoryRailIcon">✦</span>
-            <span className="memoryRailLabel">Search</span>
+            <span className="memoryRailIcon">☁</span>
+            <span className="memoryRailLabel">Word Cloud</span>
           </button>
           <div className="memoryRailDivider" />
           <button
@@ -1756,24 +1882,124 @@ export function PhotoHuntingDashboard() {
           {surfaceError ? <p className="errorText">{surfaceError}</p> : null}
 
           {activePane === "map" ? (
-            <section className="mapPanel gpSurface">
+            <section className={`mapPanel gpSurface ${mapVisualMode === "fills" ? "atlasPanel" : ""} ${mapThemeMode}Theme`}>
               <div className="panelHeading">
                 <div>
                   <p className="eyebrow">Geo map</p>
                   <h2>Places</h2>
                 </div>
-                <p>{mapSummary}</p>
+                <div className="mapPanelActions">
+                  <p>{mapSummary}</p>
+                  <div className="mapThemeToggle" aria-label="Map theme" role="group">
+                    <button
+                      aria-label="Switch to night map mode"
+                      className={`mapThemeButton ${mapThemeMode === "night" ? "active" : ""}`}
+                      onClick={() => setMapThemeMode("night")}
+                      title="Night mode"
+                      type="button"
+                    >
+                      <MapThemeIcon mode="night" />
+                    </button>
+                    <button
+                      aria-label="Switch to day map mode"
+                      className={`mapThemeButton ${mapThemeMode === "day" ? "active" : ""}`}
+                      onClick={() => setMapThemeMode("day")}
+                      title="Day mode"
+                      type="button"
+                    >
+                      <MapThemeIcon mode="day" />
+                    </button>
+                  </div>
+                  <div className="mapModeToggle" aria-label="Map visual mode" role="group">
+                    <button
+                      aria-label="Show classic map markers"
+                      className={`mapModeButton ${mapVisualMode === "markers" ? "active" : ""}`}
+                      onClick={() => setMapVisualMode("markers")}
+                      title="Classic markers"
+                      type="button"
+                    >
+                      ◎
+                    </button>
+                    <button
+                      aria-label="Show photo-filled geography"
+                      className={`mapModeButton ${mapVisualMode === "fills" ? "active" : ""}`}
+                      onClick={() => {
+                        setMapVisualMode("fills");
+                        setShowRoutes(false);
+                      }}
+                      title="Photo-filled geography"
+                      type="button"
+                    >
+                      ▦
+                    </button>
+                  </div>
+                </div>
               </div>
               <DiscoveryMap
+                analysisStatus={analysisStatus}
                 onOpen={handleOpenMedia}
                 onPreview={handleMapPreview}
                 onViewportChange={handleViewportChange}
+                overlays={mapResponse.overlays}
                 points={mapResponse.points}
                 routes={showRoutes ? mapResponse.routes : []}
                 selectedId={selectedId}
                 showRoutes={showRoutes}
+                stats={mapResponse.stats}
+                themeMode={mapThemeMode}
+                visualMode={mapVisualMode}
                 zoom={mapZoom}
               />
+            </section>
+          ) : null}
+
+          {activePane === "word-cloud" ? (
+            <section className="resultsPanel gpSurface wordCloudPanel">
+              <div className="panelHeading">
+                <div>
+                  <p className="eyebrow">Word Cloud</p>
+                  <h2>AI tag playground</h2>
+                </div>
+                <p>{wordCloudSummary}</p>
+              </div>
+              <div className="wordCloudIntro">
+                <p>
+                  Click a word to turn it into a search filter using the current year range and sidebar filters.
+                </p>
+              </div>
+              {wordCloudError ? <p className="errorText">{wordCloudError}</p> : null}
+              {!wordCloudLoading && !wordCloudEntries.length && !wordCloudError ? (
+                <div className="vaultPanel">
+                  <div className="vaultCard">
+                    <h3>No AI tags matched the current filters</h3>
+                    <p>Try broadening the year range or clearing a location, trip, or tag filter.</p>
+                  </div>
+                </div>
+              ) : null}
+              {wordCloudEntries.length ? (
+                <div className="wordCloudWrap" role="list" aria-label="Word cloud">
+                  {wordCloudEntries.map((entry, index) => {
+                    const scale = Math.max(0.45, entry.count / wordCloudMaxCount);
+                    const fontSize = 0.95 + (scale * 2.65);
+                    return (
+                      <button
+                        className={`wordCloudToken ${tag === entry.word ? "active" : ""}`}
+                        key={entry.word}
+                        onClick={() => handleWordCloudSelect(entry.word)}
+                        style={{
+                          fontSize: `${fontSize.toFixed(2)}rem`,
+                          opacity: `${Math.min(1, 0.52 + (scale * 0.56))}`,
+                          transform: `rotate(${((index % 7) - 3) * 1.7}deg)`,
+                        }}
+                        type="button"
+                      >
+                        <span>{entry.word}</span>
+                        <small>{COUNT_FORMATTER.format(entry.count)}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </section>
           ) : null}
 
@@ -1985,7 +2211,7 @@ export function PhotoHuntingDashboard() {
         ) : null}
       </div>
 
-      {resultMode === "browse" ? (
+      {resultMode === "browse" && activePane === "photos" ? (
         <div
           className="memoryYearRailShell"
           onBlur={() => clearTimelineHover()}
@@ -2011,17 +2237,29 @@ export function PhotoHuntingDashboard() {
               {activeScrubberItem ? (
                 <div className="memoryScrubberHandle" style={{ top: `${scrubberHandleProgress * 100}%` }} />
               ) : null}
+              {scrubberBubbleItem ? (
+                <div
+                  className={`memoryScrubberBubble ${timelineScrubberPreview ? "visible" : ""}`}
+                  style={{ top: `${scrubberHandleProgress * 100}%` }}
+                >
+                  <span className="memoryScrubberBubbleLabel">{scrubberBubbleItem.label}</span>
+                </div>
+              ) : null}
               {scrubberItems.map((item) => (
                 <button
-                  className={`memoryYearButton scrubberMarker ${activeScrubberItem?.key === item.key ? "active" : ""}`}
+                  aria-label={`Jump to ${item.label}`}
+                  className={`memoryYearButton scrubberMarker ${item.kind === "year" ? "yearMarker" : "monthMarker"} ${activeScrubberItem?.key === item.key ? "active" : ""}`}
                   key={item.key}
                   onClick={() => applyScrubberSelection(item)}
-                  onFocus={() => handleTimelineHover(item.label, item.progress)}
-                  onMouseEnter={() => handleTimelineHover(item.label, item.progress)}
+                  onFocus={() => handleTimelineHover(item)}
+                  onMouseEnter={() => handleTimelineHover(item)}
                   style={{ top: `${item.progress * 100}%` }}
                   type="button"
                 >
-                  {item.shortLabel}
+                  <span aria-hidden="true" className="scrubberMarkerDot" />
+                  {item.kind === "year" ? (
+                    <span aria-hidden="true" className="scrubberYearLabel">{item.shortLabel}</span>
+                  ) : null}
                 </button>
               ))}
             </div>
@@ -2029,7 +2267,7 @@ export function PhotoHuntingDashboard() {
         </div>
       ) : null}
 
-      {resultMode === "browse" && scrubberItems.length ? (
+      {resultMode === "browse" && activePane === "photos" && scrubberItems.length ? (
         <div className="mobileScrubberShell">
           <label className="mobileScrubberField" htmlFor="mobile-scrubber-select">
             <span className="mobileScrubberLabel">Timeline</span>
@@ -2061,16 +2299,9 @@ export function PhotoHuntingDashboard() {
           <span>▣</span>
           <small>Timeline</small>
         </button>
-        <button
-          className={`gpMobileDockButton ${resultMode === "search" ? "active" : ""}`}
-          onClick={() => {
-            setActivePane("photos");
-            focusSearchInput();
-          }}
-          type="button"
-        >
-          <span>✦</span>
-          <small>Search</small>
+        <button className={`gpMobileDockButton ${activePane === "word-cloud" ? "active" : ""}`} onClick={() => setActivePane("word-cloud")} type="button">
+          <span>☁</span>
+          <small>Cloud</small>
         </button>
         <button className={`gpMobileDockButton ${activePane === "trips" ? "active" : ""}`} onClick={() => setActivePane("trips")} type="button">
           <span>☰</span>

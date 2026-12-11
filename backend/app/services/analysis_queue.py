@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import logging
 from pathlib import Path
+import threading
 import time
 
-from fastapi import HTTPException, Request
+from fastapi import BackgroundTasks, HTTPException, Request
 from sqlalchemy.exc import OperationalError
 from sqlalchemy import and_, case, distinct, func, or_, select, text, update
 from sqlalchemy.orm import Session
@@ -21,18 +23,27 @@ from app.schemas.analysis import (
     AnalysisStatsResponse,
 )
 from app.services.embeddings import build_embedding_provider
-from app.services.summary_store import refresh_media_item_summaries
+from app.services.previews import warm_media_preview
+from app.services.summary_store import refresh_media_items_summaries
 from app.services.vector_store import VectorStore
+
+logger = logging.getLogger(__name__)
 
 
 class AnalysisQueueService:
     CLAIM_RETRY_ATTEMPTS = 3
     CLAIM_RETRY_DELAY_SECONDS = 0.25
+    RESULT_RETRY_ATTEMPTS = 10
+    RESULT_RETRY_DELAY_SECONDS = 1.0
 
     def __init__(self, settings: Settings, vector_store: VectorStore) -> None:
         self.settings = settings
         self.vector_store = vector_store
         self.embedder = build_embedding_provider(settings)
+        self._maintenance_lock = threading.Lock()
+        self._last_result_maintenance_at = 0.0
+        self._pending_summary_refreshes: dict[str, str | None] = {}
+        self._summary_refresh_timer: threading.Timer | None = None
 
     def list_jobs(
         self,
@@ -317,87 +328,226 @@ class AnalysisQueueService:
             analysis_version=item.analysis_version,
         )
 
-    def submit_result(self, db: Session, *, media_id: str, body: AnalysisResultRequest) -> AnalysisResultResponse:
-        item = db.get(MediaItem, media_id)
-        if not item or item.deleted_at is not None:
+    def submit_result(
+        self,
+        db: Session,
+        *,
+        media_id: str,
+        body: AnalysisResultRequest,
+        background_tasks: BackgroundTasks | None = None,
+    ) -> AnalysisResultResponse:
+        item: MediaItem | None = None
+        previous_status: str | None = None
+        result_error: OperationalError | None = None
+        result_is_failed = False
+        response_media_id: str | None = None
+        response_status: str | None = None
+        response_completed_at: datetime | None = None
+
+        for attempt in range(self.RESULT_RETRY_ATTEMPTS):
+            try:
+                item = db.get(MediaItem, media_id)
+                if not item or item.deleted_at is not None:
+                    raise HTTPException(status_code=404, detail="Media item not found.")
+                if item.media_type != "image":
+                    raise HTTPException(status_code=400, detail="Only image analysis jobs are supported.")
+                if (
+                    item.analysis_worker_id
+                    and item.analysis_worker_id != body.worker_id
+                    and item.analysis_status == AnalysisStatus.CLAIMED.value
+                ):
+                    raise HTTPException(status_code=409, detail="Media item is claimed by a different worker.")
+
+                previous_status = item.analysis_status
+                now = datetime.utcnow()
+                item.analysis_model = body.analysis_model
+                item.analysis_version = body.analysis_version
+                item.analysis_worker_id = body.worker_id
+                item.analysis_claimed_at = None
+                item.analysis_heartbeat_at = None
+
+                if body.status == "failed":
+                    result_is_failed = True
+                    item.analysis_status = AnalysisStatus.FAILED.value
+                    item.analysis_error = body.error or "Analysis failed."
+                    item.analysis_completed_at = None
+                    response_media_id = item.id
+                    response_status = item.analysis_status
+                    response_completed_at = item.analysis_completed_at
+                    db.commit()
+                    break
+
+                tags_json = normalize_text_list(body.tags_json)
+                objects_json = normalize_text_list(body.objects_json)
+                landmarks_json = normalize_text_list(body.landmarks_json)
+                scene_json = body.scene_json if isinstance(body.scene_json, dict) else {}
+
+                item.caption_ai = clean_text(body.caption_ai)
+                item.caption_dense = clean_text(body.caption_dense)
+                item.tags_json = tags_json
+                item.objects_json = objects_json
+                item.landmarks_json = landmarks_json
+                item.scene_json = scene_json
+                item.analysis_status = AnalysisStatus.COMPLETED.value
+                item.analysis_error = None
+                item.analysis_completed_at = now
+
+                if item.caption_ai:
+                    item.caption = item.caption_ai
+                if body.ocr_text is not None:
+                    item.ocr_text = body.ocr_text.strip()
+                item.tags = merge_unique(tags_json, landmarks_json, item.tags or [])
+                item.objects = merge_unique(objects_json, item.objects or [])
+                if landmarks_json:
+                    item.landmark = item.landmark or landmarks_json[0]
+
+                place_hint = clean_text(scene_json.get("place_hint")) if isinstance(scene_json, dict) else None
+                if place_hint and not item.place:
+                    item.place = place_hint
+
+                metadata_json = dict(item.metadata_json or {})
+                metadata_json["analysis_pipeline"] = {
+                    "worker_id": body.worker_id,
+                    "analysis_model": body.analysis_model,
+                    "analysis_version": body.analysis_version,
+                    "analysis_completed_at": now.isoformat(),
+                }
+                metadata_json["ai_analysis"] = {
+                    "caption_ai": item.caption_ai,
+                    "caption_dense": item.caption_dense,
+                    "tags_json": tags_json,
+                    "objects_json": objects_json,
+                    "landmarks_json": landmarks_json,
+                    "scene_json": scene_json,
+                    "ocr_text": item.ocr_text,
+                }
+                item.metadata_json = metadata_json
+                item.embedding = self.embedder.embed_document(build_embedding_source(item))
+
+                response_media_id = item.id
+                response_status = item.analysis_status
+                response_completed_at = item.analysis_completed_at
+                db.commit()
+                break
+            except OperationalError as exc:
+                db.rollback()
+                if not self._is_transient_sqlite_lock(exc):
+                    raise
+                result_error = exc
+                if attempt >= self.RESULT_RETRY_ATTEMPTS - 1:
+                    logger.warning(
+                        "Database stayed busy while saving analysis result for %s after %s attempts",
+                        media_id,
+                        self.RESULT_RETRY_ATTEMPTS,
+                    )
+                    raise HTTPException(status_code=503, detail="Database is busy. Please retry shortly.") from exc
+                delay = self.RESULT_RETRY_DELAY_SECONDS * (attempt + 1)
+                logger.warning(
+                    "SQLite busy while saving analysis result for %s; retrying in %.1fs",
+                    media_id,
+                    delay,
+                )
+                time.sleep(delay)
+
+        if item is None:
+            if result_error is not None:
+                raise HTTPException(status_code=503, detail="Database is busy. Please retry shortly.")
             raise HTTPException(status_code=404, detail="Media item not found.")
-        if item.media_type != "image":
-            raise HTTPException(status_code=400, detail="Only image analysis jobs are supported.")
-        if item.analysis_worker_id and item.analysis_worker_id != body.worker_id and item.analysis_status == AnalysisStatus.CLAIMED.value:
-            raise HTTPException(status_code=409, detail="Media item is claimed by a different worker.")
 
-        previous_status = item.analysis_status
-        now = datetime.utcnow()
-        item.analysis_model = body.analysis_model
-        item.analysis_version = body.analysis_version
-        item.analysis_worker_id = body.worker_id
-        item.analysis_claimed_at = None
-        item.analysis_heartbeat_at = None
+        if response_media_id is None or response_status is None:
+            response_media_id = item.id
+            response_status = item.analysis_status
+            response_completed_at = item.analysis_completed_at
 
-        if body.status == "failed":
-            item.analysis_status = AnalysisStatus.FAILED.value
-            item.analysis_error = body.error or "Analysis failed."
-            item.analysis_completed_at = None
-            db.commit()
-            refresh_media_item_summaries(db, item.id, previous_analysis_status=previous_status)
-            return AnalysisResultResponse(media_id=item.id, analysis_status=item.analysis_status)
-
-        tags_json = normalize_text_list(body.tags_json)
-        objects_json = normalize_text_list(body.objects_json)
-        landmarks_json = normalize_text_list(body.landmarks_json)
-        scene_json = body.scene_json if isinstance(body.scene_json, dict) else {}
-
-        item.caption_ai = clean_text(body.caption_ai)
-        item.caption_dense = clean_text(body.caption_dense)
-        item.tags_json = tags_json
-        item.objects_json = objects_json
-        item.landmarks_json = landmarks_json
-        item.scene_json = scene_json
-        item.analysis_status = AnalysisStatus.COMPLETED.value
-        item.analysis_error = None
-        item.analysis_completed_at = now
-
-        if item.caption_ai:
-            item.caption = item.caption_ai
-        if body.ocr_text is not None:
-            item.ocr_text = body.ocr_text.strip()
-        item.tags = merge_unique(tags_json, landmarks_json, item.tags or [])
-        item.objects = merge_unique(objects_json, item.objects or [])
-        if landmarks_json:
-            item.landmark = item.landmark or landmarks_json[0]
-
-        place_hint = clean_text(scene_json.get("place_hint")) if isinstance(scene_json, dict) else None
-        if place_hint and not item.place:
-            item.place = place_hint
-
-        metadata_json = dict(item.metadata_json or {})
-        metadata_json["analysis_pipeline"] = {
-            "worker_id": body.worker_id,
-            "analysis_model": body.analysis_model,
-            "analysis_version": body.analysis_version,
-            "analysis_completed_at": now.isoformat(),
-        }
-        metadata_json["ai_analysis"] = {
-            "caption_ai": item.caption_ai,
-            "caption_dense": item.caption_dense,
-            "tags_json": tags_json,
-            "objects_json": objects_json,
-            "landmarks_json": landmarks_json,
-            "scene_json": scene_json,
-            "ocr_text": item.ocr_text,
-        }
-        item.metadata_json = metadata_json
-        item.embedding = self.embedder.embed_document(build_embedding_source(item))
-
-        db.commit()
-        refresh_media_item_summaries(db, item.id, previous_analysis_status=previous_status)
-        db.refresh(item)
-        self.vector_store.upsert_media(item)
-        return AnalysisResultResponse(
-            media_id=item.id,
-            analysis_status=item.analysis_status,
-            analysis_completed_at=item.analysis_completed_at,
+        self._schedule_post_result_maintenance(
+            response_media_id,
+            previous_analysis_status=previous_status,
+            include_vector=not result_is_failed,
+            background_tasks=background_tasks,
         )
+        if not result_is_failed and background_tasks is not None:
+            background_tasks.add_task(warm_media_preview, response_media_id, self.settings)
+        if result_is_failed:
+            return AnalysisResultResponse(media_id=response_media_id, analysis_status=response_status)
+        return AnalysisResultResponse(
+            media_id=response_media_id,
+            analysis_status=response_status,
+            analysis_completed_at=response_completed_at,
+        )
+
+    def _schedule_post_result_maintenance(
+        self,
+        media_id: str,
+        *,
+        previous_analysis_status: str | None,
+        include_vector: bool,
+        background_tasks: BackgroundTasks | None,
+    ) -> None:
+        interval = max(1, int(self.settings.analysis_result_maintenance_interval_seconds))
+        with self._maintenance_lock:
+            self._pending_summary_refreshes[media_id] = previous_analysis_status
+            if self._summary_refresh_timer is None:
+                elapsed = time.monotonic() - self._last_result_maintenance_at
+                delay = max(0.0, interval - elapsed) if self._last_result_maintenance_at else 0.0
+                self._summary_refresh_timer = threading.Timer(delay, self._flush_summary_refreshes)
+                self._summary_refresh_timer.daemon = True
+                self._summary_refresh_timer.start()
+
+        if include_vector and background_tasks is not None:
+            background_tasks.add_task(
+                self._upsert_result_vector,
+                media_id,
+            )
+            return
+        if include_vector:
+            self._upsert_result_vector(media_id)
+
+    def _flush_summary_refreshes(self) -> None:
+        from app.db.session import SessionLocal
+
+        with self._maintenance_lock:
+            pending = self._pending_summary_refreshes
+            self._pending_summary_refreshes = {}
+            self._summary_refresh_timer = None
+
+        if not pending:
+            return
+
+        with SessionLocal() as maintenance_db:
+            try:
+                refresh_media_items_summaries(
+                    maintenance_db,
+                    pending,
+                )
+            except OperationalError as exc:
+                maintenance_db.rollback()
+                logger.warning("Deferred %s materialized summary refreshes because SQLite is busy: %s", len(pending), exc)
+                with self._maintenance_lock:
+                    for media_id, previous_status in pending.items():
+                        self._pending_summary_refreshes.setdefault(media_id, previous_status)
+            except Exception:
+                maintenance_db.rollback()
+                logger.exception("Deferred materialized summary refresh batch failed")
+            else:
+                self._last_result_maintenance_at = time.monotonic()
+
+        with self._maintenance_lock:
+            if self._pending_summary_refreshes and self._summary_refresh_timer is None:
+                delay = max(1, int(self.settings.analysis_result_maintenance_interval_seconds))
+                self._summary_refresh_timer = threading.Timer(delay, self._flush_summary_refreshes)
+                self._summary_refresh_timer.daemon = True
+                self._summary_refresh_timer.start()
+
+    def _upsert_result_vector(self, media_id: str) -> None:
+        from app.db.session import SessionLocal
+
+        with SessionLocal() as maintenance_db:
+            try:
+                item = maintenance_db.get(MediaItem, media_id)
+                if item is not None:
+                    self.vector_store.upsert_media(item)
+            except Exception:
+                logger.exception("Deferred vector upsert for %s after unexpected error", media_id)
 
     def heartbeat(self, db: Session, *, worker_id: str) -> AnalysisHeartbeatResponse:
         now = datetime.utcnow()

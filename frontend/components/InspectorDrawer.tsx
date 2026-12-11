@@ -1,6 +1,8 @@
 "use client";
 
-import { mediaStreamUrl } from "../lib/api";
+import { useEffect, useState } from "react";
+
+import { mediaPreviewUrl, mediaStreamUrl } from "../lib/api";
 import type { MediaDetail } from "../lib/types";
 
 type InspectorDrawerProps = {
@@ -40,6 +42,12 @@ function formatList(values: string[]): string {
 }
 
 export function InspectorDrawer({ item }: InspectorDrawerProps) {
+  const [previewFailed, setPreviewFailed] = useState(false);
+
+  useEffect(() => {
+    setPreviewFailed(false);
+  }, [item?.id]);
+
   if (!item) {
     return (
       <aside className="inspectorPanel detailScreen">
@@ -68,11 +76,10 @@ export function InspectorDrawer({ item }: InspectorDrawerProps) {
           <img
             alt={item.caption}
             className="viewerMedia detailHeroMedia"
-            onError={(event) => {
-              const target = event.currentTarget;
-              target.style.display = "none";
-            }}
-            src={mediaStreamUrl(item.id)}
+            decoding="async"
+            fetchPriority="high"
+            onError={() => setPreviewFailed(true)}
+            src={previewFailed ? mediaStreamUrl(item.id) : mediaPreviewUrl(item.id, "tv")}
           />
         )}
       </div>

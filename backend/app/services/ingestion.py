@@ -11,6 +11,7 @@ from app.models import AnalysisStatus, MediaItem, MediaSegment
 from app.schemas.ingest import ScanResponse
 from app.services.analysis_queue import build_embedding_source, merge_unique
 from app.services.embeddings import build_embedding_provider
+from app.services.gps_geocoder import reverse_geocode_coordinates
 from app.services.metadata import (
     IMAGE_EXTENSIONS,
     VIDEO_EXTENSIONS,
@@ -18,8 +19,8 @@ from app.services.metadata import (
     compute_checksum,
     extract_image_metadata,
     extract_video_metadata,
-    infer_location_from_path,
     infer_trip_from_path,
+    metadata_to_json_safe,
 )
 from app.services.vector_store import VectorStore
 
@@ -87,10 +88,22 @@ class IngestionService:
             warnings=warnings,
         )
 
-    def _upsert_file(self, db: Session, file_path: Path) -> str:
-        checksum = compute_checksum(file_path)
+    def _upsert_file(
+        self,
+        db: Session,
+        file_path: Path,
+        *,
+        precomputed_checksum: str | None = None,
+    ) -> str:
+        checksum = precomputed_checksum or compute_checksum(file_path)
         existing_by_path = db.scalar(select(MediaItem).where(MediaItem.source_path == str(file_path)))
-        moved_item = db.scalar(select(MediaItem).where(MediaItem.checksum == checksum))
+        moved_item = None
+        if existing_by_path is None:
+            checksum_matches = db.scalars(select(MediaItem).where(MediaItem.checksum == checksum)).all()
+            moved_item = next(
+                (candidate for candidate in checksum_matches if not Path(candidate.source_path).is_file()),
+                None,
+            )
 
         metadata = (
             extract_image_metadata(file_path)
@@ -99,7 +112,7 @@ class IngestionService:
         )
         media_type = metadata.get("media_type", "image")
         base_caption, base_tags, base_objects = caption_and_tags_from_path(file_path, media_type)
-        location = infer_location_from_path(file_path)
+        location = reverse_geocode_coordinates(metadata.get("latitude"), metadata.get("longitude")) or {}
         trip_info = infer_trip_from_path(file_path)
         stat = file_path.stat()
 
@@ -146,29 +159,22 @@ class IngestionService:
         item.lens = metadata.get("lens")
         item.focal_length = metadata.get("focal_length")
         item.orientation = metadata.get("orientation")
-        item.latitude = (
-            metadata.get("latitude")
-            if metadata.get("latitude") is not None
-            else location.get("latitude")
-            if location.get("latitude") is not None
-            else item.latitude
-        )
-        item.longitude = (
-            metadata.get("longitude")
-            if metadata.get("longitude") is not None
-            else location.get("longitude")
-            if location.get("longitude") is not None
-            else item.longitude
-        )
-        item.country = location.get("country") or item.country
-        item.region = location.get("region") or item.region
-        item.city = location.get("city") or item.city
-        item.place = location.get("place") or item.place
-        item.landmark = location.get("landmark") or item.landmark
+        item.latitude = metadata.get("latitude")
+        item.longitude = metadata.get("longitude")
+        item.country = location.get("country")
+        item.region = location.get("region")
+        item.city = location.get("city")
+        item.place = location.get("place")
+        item.landmark = None
         item.trip_name = trip_info.get("trip_name")
 
         metadata_json = dict(existing_metadata_json)
-        metadata_json.update(metadata)
+        metadata_json.update(metadata_to_json_safe(metadata))
+        metadata_json.pop("path_location", None)
+        if location:
+            metadata_json["gps_location"] = location
+        else:
+            metadata_json.pop("gps_location", None)
         if trip_info:
             metadata_json["trip_folder"] = trip_info
         else:

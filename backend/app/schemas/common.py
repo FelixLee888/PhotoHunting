@@ -37,6 +37,11 @@ class TimelineMonth(BaseModel):
     count: int
 
 
+class WordCloudEntry(BaseModel):
+    word: str
+    count: int
+
+
 class MediaCard(BaseModel):
     id: str
     filename: str

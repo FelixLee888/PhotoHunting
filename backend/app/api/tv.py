@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import random
 from datetime import date
 from time import monotonic
 
@@ -24,6 +25,7 @@ from app.db.session import get_db
 from app.models import MediaItem
 from app.schemas.common import TripSummary
 from app.schemas.tv import TVHomeResponse, TVMediaCard, TVPlaylistResponse, TVTripSummary
+from app.services.previews import preview_url_for_media
 from app.services.summary_store import list_materialized_trips
 
 router = APIRouter(prefix="/tv", tags=["tv"])
@@ -39,6 +41,17 @@ def invalidate_tv_home_caches() -> None:
 
 
 def _tv_card_from_media_card(card) -> TVMediaCard:
+    thumbnail_url = card.thumbnail_url
+    if getattr(card, "media_type", None) == "image" and (
+        thumbnail_url is None or thumbnail_url.startswith("/api/media/")
+    ):
+        thumbnail_url = preview_url_for_media(
+            card.id,
+            card.media_type,
+            card.analysis_status,
+            None,
+            variant="tv",
+        ) or thumbnail_url
     return TVMediaCard(
         id=card.id,
         filename=card.filename,
@@ -46,7 +59,7 @@ def _tv_card_from_media_card(card) -> TVMediaCard:
         country=card.country,
         city=card.city,
         place=card.place,
-        thumbnail_url=card.thumbnail_url,
+        thumbnail_url=thumbnail_url,
         date_taken=card.date_taken,
         trip_name=card.trip_name,
     )
@@ -238,6 +251,7 @@ def get_tv_home(
     recent_limit: int = Query(default=50, ge=12, le=80),
     trip_limit: int = Query(default=12, ge=1, le=24),
     trip_offset: int = Query(default=0, ge=0),
+    random_seed: int | None = Query(default=None, ge=0),
     analysis_status: str | None = Query(default="completed"),
     db: Session = Depends(get_db),
 ):
@@ -245,6 +259,7 @@ def get_tv_home(
         recent_limit,
         trip_limit,
         trip_offset,
+        random_seed,
         analysis_status,
     )
     now = monotonic()
@@ -252,14 +267,28 @@ def get_tv_home(
     if cached and now - cached[0] < TV_HOME_CACHE_TTL_SECONDS:
         return _tv_json_response(cached[1])
 
-    recent_trips = _load_trip_summaries(
-        db,
-        limit=trip_limit + 1,
-        offset=trip_offset,
-        analysis_status=analysis_status,
-        date_from=None,
-        date_to=None,
-    )
+    if random_seed is None:
+        recent_trips = _load_trip_summaries(
+            db,
+            limit=trip_limit + 1,
+            offset=trip_offset,
+            analysis_status=analysis_status,
+            date_from=None,
+            date_to=None,
+        )
+    else:
+        # Shuffle the cached materialized summaries, not the SQLite query, so random
+        # walls remain fast and pagination follows one stable order per TV visit.
+        randomized_trips = list(_load_trip_summaries(
+            db,
+            limit=600,
+            offset=0,
+            analysis_status=analysis_status,
+            date_from=None,
+            date_to=None,
+        ))
+        random.Random(random_seed).shuffle(randomized_trips)
+        recent_trips = randomized_trips[trip_offset:trip_offset + trip_limit + 1]
     trips_has_more = len(recent_trips) > trip_limit
     response = TVHomeResponse(
         recent_photos=[],
