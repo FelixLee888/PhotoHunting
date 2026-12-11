@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import logging
-from pathlib import Path
 import threading
 import time
 
@@ -296,14 +295,6 @@ class AnalysisQueueService:
         item = db.get(MediaItem, media_id)
         if not item:
             raise HTTPException(status_code=404, detail="Media item not found.")
-        if not Path(item.source_path).exists():
-            item.analysis_status = AnalysisStatus.SKIPPED.value
-            item.analysis_error = "Indexed source file is not available on disk."
-            item.analysis_claimed_at = None
-            item.analysis_heartbeat_at = None
-            item.analysis_worker_id = None
-            db.commit()
-            raise HTTPException(status_code=409, detail="Indexed source file is not available on disk.")
         return AnalysisJob(
             id=item.id,
             filename=item.filename,

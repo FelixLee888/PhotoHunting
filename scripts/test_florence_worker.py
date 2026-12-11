@@ -22,13 +22,14 @@ class LocalSourceMapTests(unittest.TestCase):
                 timeout_seconds=1,
                 request_retries=1,
                 retry_delay_seconds=0,
-                source_path_map=f"/share/photos={root}",
+                source_path_maps=[f"/share/photos={root}"],
             )
             try:
                 client._request = lambda *_args, **_kwargs: self.fail("unexpected network request")
                 image = client.fetch_image("http://localhost/stream", "/share/photos/trip/photo.jpg")
                 self.assertEqual(image.size, (2, 3))
                 image.close()
+                self.assertIsNone(client.mapped_source_path("/share/other/photo.jpg"))
             finally:
                 client.close()
 

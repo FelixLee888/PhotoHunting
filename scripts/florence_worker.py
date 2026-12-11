@@ -215,7 +215,7 @@ class PhotoHuntingApiClient:
         request_retries: int,
         retry_delay_seconds: float,
         reprocess_completed: bool = True,
-        source_path_map: str | None = None,
+        source_path_maps: list[str] | None = None,
     ) -> None:
         self.api_base_url = api_base_url.rstrip("/")
         self.worker_id = worker_id
@@ -224,15 +224,15 @@ class PhotoHuntingApiClient:
         self.request_retries = max(request_retries, 1)
         self.retry_delay_seconds = max(retry_delay_seconds, 0.0)
         self.reprocess_completed = reprocess_completed
-        self.source_path_map = None
-        if source_path_map:
+        self.source_path_maps: list[tuple[Path, Path]] = []
+        for source_path_map in source_path_maps or []:
             remote_root, separator, local_root = source_path_map.partition("=")
             if not separator or not remote_root.startswith("/") or not local_root.startswith("/"):
                 raise ValueError("--source-path-map must be ABSOLUTE_REMOTE=ABSOLUTE_LOCAL")
             resolved_local_root = Path(local_root).resolve(strict=True)
             if not resolved_local_root.is_dir():
                 raise ValueError(f"Local source root is not a directory: {local_root}")
-            self.source_path_map = (Path(remote_root), resolved_local_root)
+            self.source_path_maps.append((Path(remote_root), resolved_local_root))
         self.api_base_candidates = self._build_api_base_candidates(self.api_base_url)
         self.active_api_base_url = self.api_base_candidates[0]
         self.known_api_hosts = {
@@ -349,19 +349,21 @@ class PhotoHuntingApiClient:
     def heartbeat(self) -> None:
         self._request("POST", f"{self.api_base_url}/analysis/heartbeat/{self.worker_id}")
 
-    def fetch_image(self, stream_url: str, source_path: str | None = None) -> Image.Image:
-        image_bytes = None
-        if self.source_path_map and source_path:
-            remote_root, local_root = self.source_path_map
+    def mapped_source_path(self, source_path: str) -> Path | None:
+        for remote_root, local_root in self.source_path_maps:
             try:
                 relative_path = Path(source_path).relative_to(remote_root)
             except ValueError:
-                pass
-            else:
-                local_path = (local_root / relative_path).resolve()
-                if not local_path.is_relative_to(local_root):
-                    raise ValueError(f"Mapped photo escapes the local source root: {source_path}")
-                image_bytes = local_path.read_bytes()
+                continue
+            local_path = (local_root / relative_path).resolve()
+            if not local_path.is_relative_to(local_root):
+                raise ValueError(f"Mapped photo escapes the local source root: {source_path}")
+            return local_path
+        return None
+
+    def fetch_image(self, stream_url: str, source_path: str | None = None) -> Image.Image:
+        local_path = self.mapped_source_path(source_path) if source_path else None
+        image_bytes = local_path.read_bytes() if local_path else None
         if image_bytes is None:
             image_bytes = self._request("GET", stream_url).content
         try:
@@ -959,7 +961,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--engine", choices=["florence", "qwen-mlx"], default="florence")
     parser.add_argument("--model-id", default=DEFAULT_MODEL_ID)
     parser.add_argument("--model-path", help="Optional local model directory for the Qwen MLX engine.")
-    parser.add_argument("--source-path-map", help="Read photos from a local mount when NAS paths match ABSOLUTE_REMOTE=ABSOLUTE_LOCAL.")
+    parser.add_argument("--source-path-map", action="append", help="Map a NAS photo root to a local mount: ABSOLUTE_REMOTE=ABSOLUTE_LOCAL. Repeat for each share.")
+    parser.add_argument("--local-sources-only", action="store_true", help="Claim only jobs whose photos are readable on a mapped local mount.")
     parser.add_argument("--analysis-version", default=DEFAULT_ANALYSIS_VERSION)
     parser.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
     parser.add_argument(
@@ -1115,8 +1118,10 @@ def run_worker(args: argparse.Namespace) -> int:
         request_retries=args.request_retries,
         retry_delay_seconds=args.retry_delay_seconds,
         reprocess_completed=args.engine == "florence" or args.reprocess_completed,
-        source_path_map=args.source_path_map,
+        source_path_maps=args.source_path_map,
     )
+    if args.local_sources_only and not client.source_path_maps:
+        raise SystemExit("--local-sources-only requires at least one --source-path-map")
 
     try:
         if args.benchmark:
@@ -1127,7 +1132,9 @@ def run_worker(args: argparse.Namespace) -> int:
                 # Skip heartbeat when idle — it is a SQLite write on the server
                 # and only matters while a claim is held. Heartbeat after each
                 # claim/submit covers the active case.
-                jobs = client.list_jobs(limit=args.limit)
+                jobs = client.list_jobs(limit=max(args.limit, 20) if args.local_sources_only else args.limit)
+                if args.local_sources_only:
+                    jobs = [job for job in jobs if (path := client.mapped_source_path(job.source_path)) and path.is_file()][:args.limit]
             except httpx.HTTPError as exc:
                 logging.warning("Queue check failed: %s", exc)
                 if args.once:

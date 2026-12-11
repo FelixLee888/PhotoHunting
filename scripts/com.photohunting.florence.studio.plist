@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.photohunting.florence.studio</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/felixlee/Documents/PhotoHunting/.venv-florence-mps/bin/python</string>
+        <string>/Users/felixlee/Documents/PhotoHunting/scripts/florence_worker.py</string>
+        <string>--api-base-url</string>
+        <string>http://192.168.50.118:8000/api</string>
+        <string>--model-id</string>
+        <string>microsoft/Florence-2-base-ft</string>
+        <string>--analysis-profile</string>
+        <string>balanced</string>
+        <string>--device</string>
+        <string>mps</string>
+        <string>--require-accelerator</string>
+        <string>--source-path-map</string>
+        <string>/share/TS228_Multimedia/Photo=/Volumes/Multimedia/Photo</string>
+        <string>--source-path-map</string>
+        <string>/share/Public/Photo=/Volumes/Public/Photo</string>
+        <string>--local-sources-only</string>
+        <string>--limit</string>
+        <string>1</string>
+        <string>--poll-seconds</string>
+        <string>30</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/felixlee/Documents/PhotoHunting</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>60</integer>
+    <key>StandardOutPath</key>
+    <string>/Users/felixlee/Documents/PhotoHunting/logs/florence-studio.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/felixlee/Documents/PhotoHunting/logs/florence-studio.log</string>
+</dict>
+</plist>
