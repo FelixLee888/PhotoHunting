@@ -215,6 +215,7 @@ class PhotoHuntingApiClient:
         request_retries: int,
         retry_delay_seconds: float,
         reprocess_completed: bool = True,
+        source_path_map: str | None = None,
     ) -> None:
         self.api_base_url = api_base_url.rstrip("/")
         self.worker_id = worker_id
@@ -223,6 +224,15 @@ class PhotoHuntingApiClient:
         self.request_retries = max(request_retries, 1)
         self.retry_delay_seconds = max(retry_delay_seconds, 0.0)
         self.reprocess_completed = reprocess_completed
+        self.source_path_map = None
+        if source_path_map:
+            remote_root, separator, local_root = source_path_map.partition("=")
+            if not separator or not remote_root.startswith("/") or not local_root.startswith("/"):
+                raise ValueError("--source-path-map must be ABSOLUTE_REMOTE=ABSOLUTE_LOCAL")
+            resolved_local_root = Path(local_root).resolve(strict=True)
+            if not resolved_local_root.is_dir():
+                raise ValueError(f"Local source root is not a directory: {local_root}")
+            self.source_path_map = (Path(remote_root), resolved_local_root)
         self.api_base_candidates = self._build_api_base_candidates(self.api_base_url)
         self.active_api_base_url = self.api_base_candidates[0]
         self.known_api_hosts = {
@@ -339,10 +349,23 @@ class PhotoHuntingApiClient:
     def heartbeat(self) -> None:
         self._request("POST", f"{self.api_base_url}/analysis/heartbeat/{self.worker_id}")
 
-    def fetch_image(self, stream_url: str) -> Image.Image:
-        response = self._request("GET", stream_url)
+    def fetch_image(self, stream_url: str, source_path: str | None = None) -> Image.Image:
+        image_bytes = None
+        if self.source_path_map and source_path:
+            remote_root, local_root = self.source_path_map
+            try:
+                relative_path = Path(source_path).relative_to(remote_root)
+            except ValueError:
+                pass
+            else:
+                local_path = (local_root / relative_path).resolve()
+                if not local_path.is_relative_to(local_root):
+                    raise ValueError(f"Mapped photo escapes the local source root: {source_path}")
+                image_bytes = local_path.read_bytes()
+        if image_bytes is None:
+            image_bytes = self._request("GET", stream_url).content
         try:
-            with Image.open(BytesIO(response.content)) as image:
+            with Image.open(BytesIO(image_bytes)) as image:
                 image = ImageOps.exif_transpose(image)
                 if image.mode != "RGB":
                     image = image.convert("RGB")
@@ -353,7 +376,7 @@ class PhotoHuntingApiClient:
             previous_setting = ImageFile.LOAD_TRUNCATED_IMAGES
             try:
                 ImageFile.LOAD_TRUNCATED_IMAGES = True
-                with Image.open(BytesIO(response.content)) as image:
+                with Image.open(BytesIO(image_bytes)) as image:
                     image.load()
                     image = ImageOps.exif_transpose(image)
                     if image.mode != "RGB":
@@ -936,6 +959,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--engine", choices=["florence", "qwen-mlx"], default="florence")
     parser.add_argument("--model-id", default=DEFAULT_MODEL_ID)
     parser.add_argument("--model-path", help="Optional local model directory for the Qwen MLX engine.")
+    parser.add_argument("--source-path-map", help="Read photos from a local mount when NAS paths match ABSOLUTE_REMOTE=ABSOLUTE_LOCAL.")
     parser.add_argument("--analysis-version", default=DEFAULT_ANALYSIS_VERSION)
     parser.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
     parser.add_argument(
@@ -1007,7 +1031,7 @@ def run_benchmark(args: argparse.Namespace, client: PhotoHuntingApiClient, analy
         image: Image.Image | None = None
         started_at = time.perf_counter()
         try:
-            image = client.fetch_image(job.stream_url)
+            image = client.fetch_image(job.stream_url, job.source_path)
             analyzer.analyze(job, image)
             elapsed = time.perf_counter() - started_at
             timings.append(elapsed)
@@ -1091,6 +1115,7 @@ def run_worker(args: argparse.Namespace) -> int:
         request_retries=args.request_retries,
         retry_delay_seconds=args.retry_delay_seconds,
         reprocess_completed=args.engine == "florence" or args.reprocess_completed,
+        source_path_map=args.source_path_map,
     )
 
     try:
@@ -1154,7 +1179,7 @@ def run_worker(args: argparse.Namespace) -> int:
                 next_job = claimed_jobs[next_index]
                 if prefetched_future is not None and prefetched_job_id == next_job.id:
                     return
-                prefetched_future = fetch_executor.submit(client.fetch_image, next_job.stream_url)
+                prefetched_future = fetch_executor.submit(client.fetch_image, next_job.stream_url, next_job.source_path)
                 prefetched_job_id = next_job.id
 
             try:
@@ -1168,7 +1193,7 @@ def run_worker(args: argparse.Namespace) -> int:
                             prefetched_job_id = None
                             image = current_future.result()
                         else:
-                            image = client.fetch_image(claimed_job.stream_url)
+                            image = client.fetch_image(claimed_job.stream_url, claimed_job.source_path)
 
                         schedule_prefetch(index + 1)
                         payload = analyzer.analyze(claimed_job, image)
