@@ -1,1 +1,9 @@
-from app.models.media import AnalysisStatus, MediaItem, MediaSegment, MediaType, SegmentType
+from app.models.media import (
+    AnalysisStatus,
+    FaceDetection,
+    MediaItem,
+    MediaSegment,
+    MediaType,
+    Person,
+    SegmentType,
+)

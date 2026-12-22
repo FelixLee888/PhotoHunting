@@ -1,12 +1,9 @@
-import type { AnalysisStats, LibraryStats, LibraryYear, MapResponse, MediaCard, MediaDetail, ScanStatus, SearchRequest, SearchResponse, TimelineMonth, TripSummary, TVHomeResponse, TVPlaylistResponse, WordCloudEntry, YearMediaGroup } from "./types";
+import type { AnalysisStats, LibraryStats, LibraryYear, MapResponse, MediaCard, MediaDetail, PeopleListResponse, PersonSummary, ScanStatus, SearchRequest, SearchResponse, TimelineMonth, TripSummary, TVHomeResponse, TVPlaylistResponse, WordCloudEntry, YearMediaGroup } from "./types";
 
 const MONTHS_CACHE_TTL_MS = 60_000;
 const MAP_CACHE_VERSION = "v10";
 const MAP_FETCH_TIMEOUT_MS = 20_000;
 const MAP_SCOPE_CACHE_TTL_MS = 300_000;
-const HOSTNAME_API_BASE_OVERRIDES: Record<string, string> = {
-  "felix-ts-230": "http://192.168.50.118:8000/api",
-};
 
 type CachedMapPayload = {
   savedAt?: number;
@@ -225,10 +222,6 @@ function resolveApiBase(): string {
     return configuredBase.replace(/\/$/, "");
   }
   if (typeof window !== "undefined") {
-    const hostnameOverride = HOSTNAME_API_BASE_OVERRIDES[window.location.hostname.toLowerCase()];
-    if (hostnameOverride) {
-      return hostnameOverride;
-    }
     return `${window.location.origin}/api`;
   }
   return "http://localhost:8000/api";
@@ -302,6 +295,80 @@ export async function searchMedia(request: SearchRequest, signal?: AbortSignal):
     throw new Error(`Search request failed with ${response.status}`);
   }
   return response.json();
+}
+
+export async function fetchPeople(params?: {
+  namedOnly?: boolean;
+  minFaces?: number;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}, signal?: AbortSignal): Promise<PeopleListResponse> {
+  const query = new URLSearchParams();
+  if (params?.namedOnly) query.set("named_only", "true");
+  if (params?.minFaces) query.set("min_faces", String(params.minFaces));
+  if (params?.q) query.set("q", params.q);
+  if (params?.limit) query.set("limit", String(params.limit));
+  if (params?.offset) query.set("offset", String(params.offset));
+  const response = await fetch(`${resolveApiBase()}/people?${query.toString()}`, {
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(await responseError(response, "People request failed"));
+  }
+  return response.json();
+}
+
+async function responseError(response: Response, fallback: string): Promise<string> {
+  try {
+    const payload = await response.clone().json() as { detail?: unknown };
+    if (typeof payload.detail === "string" && payload.detail.trim()) {
+      return payload.detail;
+    }
+  } catch {
+    // Fall back to the status code below.
+  }
+  return `${fallback} (${response.status})`;
+}
+
+export async function renamePerson(personId: string, name: string | null, signal?: AbortSignal): Promise<PersonSummary> {
+  const response = await fetch(`${resolveApiBase()}/people/${encodeURIComponent(personId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(await responseError(response, "Unable to save name"));
+  }
+  return response.json();
+}
+
+export async function mergePeople(targetId: string, sourceId: string, signal?: AbortSignal): Promise<PersonSummary> {
+  const response = await fetch(`${resolveApiBase()}/people/${encodeURIComponent(targetId)}/merge`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source_id: sourceId }),
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(await responseError(response, "Unable to merge people"));
+  }
+  return response.json();
+}
+
+export async function deletePerson(personId: string, signal?: AbortSignal): Promise<void> {
+  const response = await fetch(`${resolveApiBase()}/people/${encodeURIComponent(personId)}`, {
+    method: "DELETE",
+    cache: "no-store",
+    signal,
+  });
+  if (!response.ok) {
+    throw new Error(await responseError(response, "Unable to delete person"));
+  }
 }
 
 export async function fetchLibraryStats(signal?: AbortSignal): Promise<LibraryStats> {
@@ -522,6 +589,7 @@ export async function fetchWordCloud(params: {
 
 export async function fetchTripSummaries(params: {
   limit?: number;
+  offset?: number;
   mediaType?: string;
   analysisStatus?: string;
   country?: string;
@@ -533,6 +601,7 @@ export async function fetchTripSummaries(params: {
 }, signal?: AbortSignal): Promise<TripSummary[]> {
   const query = new URLSearchParams();
   if (params.limit) query.set("limit", String(params.limit));
+  if (params.offset) query.set("offset", String(params.offset));
   if (params.mediaType) query.set("media_type", params.mediaType);
   if (params.analysisStatus) query.set("analysis_status", params.analysisStatus);
   if (params.country) query.set("country", params.country);
@@ -652,6 +721,42 @@ export async function fetchMedia(mediaId: string, signal?: AbortSignal): Promise
   const response = await fetch(`${resolveApiBase()}/media/${mediaId}`, { cache: "no-store", signal });
   if (!response.ok) {
     throw new Error(`Media request failed with ${response.status}`);
+  }
+  return response.json();
+}
+
+
+export async function fetchAllTripSummaries(signal?: AbortSignal): Promise<TripSummary[]> {
+  const albums: TripSummary[] = [];
+  const limit = 500;
+  for (let offset = 0; ; offset += limit) {
+    const page = await fetchTripSummaries({limit, offset, mediaType: "image"}, signal);
+    albums.push(...page);
+    if (page.length < limit) return albums;
+  }
+}
+
+export async function photoOperation<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(`${resolveApiBase()}/media/operations/${path}`, {method: body === undefined ? "GET" : "POST", headers: body === undefined ? undefined : {"Content-Type":"application/json"}, body: body === undefined ? undefined : JSON.stringify(body), signal, cache:"no-store"});
+  if (!response.ok) { const error = await response.json().catch(() => null); throw new Error(typeof error?.detail === "string" ? error.detail : "Operation failed. Please try again."); }
+  return response.json();
+}
+export function selectionDownloadUrl(ids: string[]): string { return `${resolveApiBase()}/media/operations/download?ids=${encodeURIComponent(ids.join(","))}`; }
+
+
+export type CinematicJob = { id: string; media_id: string; state: "waiting" | "running" | "restoring" | "completed" | "failed"; message: string };
+export function cinematicImageUrl(jobId: string): string {
+  return `${resolveApiBase()}/effects/cinematic/${encodeURIComponent(jobId)}/image`;
+}
+export async function cinematicRequest<T>(jobId?: string, mediaId?: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(`${resolveApiBase()}/effects/cinematic${jobId ? `/${encodeURIComponent(jobId)}` : ""}`, {
+    method: mediaId ? "POST" : "GET", cache: "no-store", signal,
+    headers: mediaId ? {"Content-Type":"application/json"} : undefined,
+    body: mediaId ? JSON.stringify({media_id:mediaId}) : undefined,
+  });
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}));
+    throw new Error(typeof detail.detail === "string" ? detail.detail : "AI effect unavailable. Please try again.");
   }
   return response.json();
 }

@@ -15,15 +15,24 @@ from sqlalchemy.exc import OperationalError
 from app.api.analysis import router as analysis_router
 from app.api.dlna import router as dlna_router
 from app.api.health import router as health_router
+from app.api.effects import router as effects_router
 from app.api.ingest import router as ingest_router
 from app.api.library import router as library_router
 from app.api.map import router as map_router
 from app.api.media import router as media_router
+from app.api.people import router as people_router
 from app.api.search import router as search_router
 from app.api.tv import router as tv_router
 from app.api.deps import get_vector_store
 from app.core.config import get_settings
-from app.db.session import Base, SessionLocal, engine, ensure_sqlite_indexes, ensure_sqlite_schema
+from app.db.session import (
+    Base,
+    SessionLocal,
+    engine,
+    ensure_face_schema,
+    ensure_sqlite_indexes,
+    ensure_sqlite_schema,
+)
 from app.services.demo_seed import seed_demo_data
 from app.services.dlna import DLNAManager
 from app.services.previews import ensure_preview_cache_dir
@@ -113,6 +122,9 @@ async def _background_startup_map_prewarm() -> None:
 async def lifespan(_: FastAPI):
     settings = get_settings()
     ensure_preview_cache_dir(settings)
+    if settings.auth_enabled:
+        # Public-mode sessions cannot be carried by DLNA devices.
+        settings = settings.model_copy(update={"dlna_enabled": False})
     dlna_manager = DLNAManager(settings)
     if _should_run_sqlite_startup_maintenance(settings):
         Base.metadata.create_all(bind=engine)
@@ -125,6 +137,12 @@ async def lifespan(_: FastAPI):
             logger.warning("Skipping SQLite startup maintenance because the database is locked: %s", exc)
     else:
         logger.info("Skipping SQLite startup maintenance for existing database %s", settings.database_url)
+    try:
+        ensure_face_schema()
+    except OperationalError as exc:
+        if not _is_transient_sqlite_lock(exc):
+            raise
+        logger.warning("Skipping face schema setup because the database is locked: %s", exc)
     try:
         ensure_sqlite_indexes()
         if settings.materialized_summary_enabled and settings.database_url.startswith("sqlite:///"):
@@ -199,14 +217,19 @@ def build_app() -> FastAPI:
         return response
 
     app.include_router(health_router, prefix=settings.api_prefix)
+    app.include_router(effects_router, prefix=settings.api_prefix)
     app.include_router(analysis_router, prefix=settings.api_prefix)
     app.include_router(dlna_router)
     app.include_router(ingest_router, prefix=settings.api_prefix)
     app.include_router(library_router, prefix=settings.api_prefix)
     app.include_router(map_router, prefix=settings.api_prefix)
     app.include_router(media_router, prefix=settings.api_prefix)
+    app.include_router(people_router, prefix=settings.api_prefix)
     app.include_router(search_router, prefix=settings.api_prefix)
     app.include_router(tv_router, prefix=settings.api_prefix)
+
+    from app.core.auth import install_auth
+    install_auth(app, settings)
 
     static_frontend_dir = Path(settings.static_frontend_dir).expanduser() if settings.static_frontend_dir else None
     if static_frontend_dir and static_frontend_dir.exists():

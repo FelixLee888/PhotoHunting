@@ -130,6 +130,7 @@ def ensure_sqlite_schema() -> None:
         "analysis_version": "ALTER TABLE media_items ADD COLUMN analysis_version VARCHAR(80)",
         "analysis_error": "ALTER TABLE media_items ADD COLUMN analysis_error TEXT",
         "analysis_completed_at": "ALTER TABLE media_items ADD COLUMN analysis_completed_at DATETIME",
+        "faces_processed_at": "ALTER TABLE media_items ADD COLUMN faces_processed_at DATETIME",
         "caption_ai": "ALTER TABLE media_items ADD COLUMN caption_ai TEXT",
         "caption_dense": "ALTER TABLE media_items ADD COLUMN caption_dense TEXT",
         "tags_json": "ALTER TABLE media_items ADD COLUMN tags_json JSON",
@@ -242,3 +243,29 @@ def ensure_sqlite_schema() -> None:
                     """
                 )
             )
+
+
+def ensure_face_schema() -> None:
+    """Create the face/people tables and column for both new and existing databases."""
+    from app.models import FaceDetection, Person
+
+    Base.metadata.create_all(bind=engine, tables=[Person.__table__, FaceDetection.__table__])
+    if not is_sqlite:
+        return
+    with engine.begin() as connection:
+        existing_columns = {
+            row[1]
+            for row in connection.execute(text("PRAGMA table_info(media_items)")).fetchall()
+        }
+        if not existing_columns:
+            return
+        if "faces_processed_at" not in existing_columns:
+            connection.execute(
+                text("ALTER TABLE media_items ADD COLUMN faces_processed_at DATETIME")
+            )
+        connection.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS idx_media_faces_pending "
+                "ON media_items (deleted_at, media_type, analysis_status, faces_processed_at, id)"
+            )
+        )

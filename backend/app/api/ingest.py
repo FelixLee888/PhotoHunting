@@ -21,6 +21,7 @@ from app.schemas.ingest import (
     ScanResponse,
 )
 from app.services.ingestion import IngestionService
+from app.services.source_paths import canonical_source_path
 from app.services.vector_store import VectorStore
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
@@ -77,9 +78,10 @@ def ingest_agent_batch(
     root = _agent_source_root(settings, request.source_id)
     service = IngestionService(settings, vector_store)
     paths = [_agent_media_path(root, item.relative_path) for item in request.items]
+    stored_paths = [canonical_source_path(path, settings) for path in paths]
     existing_items = {
         item.source_path: item
-        for item in db.scalars(select(MediaItem).where(MediaItem.source_path.in_(tuple(map(str, paths))))).all()
+        for item in db.scalars(select(MediaItem).where(MediaItem.source_path.in_(stored_paths))).all()
     }
     checksum_paths: dict[str, set[str]] = {}
     checksum_rows = db.execute(
@@ -93,11 +95,11 @@ def ingest_agent_batch(
 
     created = updated = skipped = duplicates = 0
     errors: list[str] = []
-    for manifest, path in zip(request.items, paths, strict=True):
+    for manifest, path, stored_path in zip(request.items, paths, stored_paths, strict=True):
         if not path.is_file():
             errors.append(f"{manifest.relative_path}: file is not available")
             continue
-        existing = existing_items.get(str(path))
+        existing = existing_items.get(stored_path)
         observed_mtime = path.stat().st_mtime
         if (
             existing is not None
@@ -108,7 +110,7 @@ def ingest_agent_batch(
         ):
             skipped += 1
             continue
-        if checksum_paths.get(manifest.sha256, set()) - {str(path)}:
+        if checksum_paths.get(manifest.sha256, set()) - {stored_path}:
             duplicates += 1
             continue
         try:
@@ -116,7 +118,7 @@ def ingest_agent_batch(
                 status = service._upsert_file(db, path, precomputed_checksum=manifest.sha256)
             created += status == "created"
             updated += status == "updated"
-            checksum_paths.setdefault(manifest.sha256, set()).add(str(path))
+            checksum_paths.setdefault(manifest.sha256, set()).add(stored_path)
         except (OSError, ValueError) as exc:
             errors.append(f"{manifest.relative_path}: {type(exc).__name__}: {exc}")
         except OperationalError as exc:
@@ -144,13 +146,14 @@ def probe_agent_batch(
     _verify_agent_token(settings, agent_token)
     root = _agent_source_root(settings, request.source_id)
     paths = [_agent_media_path(root, item.relative_path) for item in request.items]
+    stored_paths = [canonical_source_path(path, settings) for path in paths]
     existing_items = {
         item.source_path: item
-        for item in db.scalars(select(MediaItem).where(MediaItem.source_path.in_(tuple(map(str, paths))))).all()
+        for item in db.scalars(select(MediaItem).where(MediaItem.source_path.in_(stored_paths))).all()
     }
     needed: list[str] = []
-    for probe, path in zip(request.items, paths, strict=True):
-        existing = existing_items.get(str(path))
+    for probe, stored_path in zip(request.items, stored_paths, strict=True):
+        existing = existing_items.get(stored_path)
         if (
             existing is None
             or existing.deleted_at is not None

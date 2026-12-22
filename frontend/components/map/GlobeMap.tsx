@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { detailLevel, prepareGrid, prepareRing, projection, projectVector, renderPixelRatio, ringVisible, traceRing, unitVector, type DetailLevel, type PreparedRing } from "../../lib/globeGeometry";
+import { MapGestures } from "../../lib/mapGestures";
 import type { MapOverlay } from "../../lib/types";
 
 type GlobeMapProps = {
@@ -20,11 +22,6 @@ type CountryFeature = {
   coordinates: unknown;
   name: string;
   type: "Polygon" | "MultiPolygon";
-};
-
-type CountryRing = {
-  name: string;
-  points: [number, number][];
 };
 
 type GlobePhoto = MapOverlay["photos"][number];
@@ -53,8 +50,6 @@ type CameraTransition = {
   phase: "direct" | "zoom-out" | "rotate" | "zoom-in";
 };
 
-type ProjectedPoint = ReturnType<typeof projectPoint>;
-
 const COUNTRY_SHAPE_ASSET_URL = "/data/atlas-country-shapes.json";
 const COUNT_FORMATTER = new Intl.NumberFormat("en-GB");
 const DATE_FORMATTER = new Intl.DateTimeFormat("en-GB", {
@@ -70,7 +65,7 @@ const CITY_STAY_STEP_SECONDS = 5;
 const CITY_FOCUS_ZOOM = 3.45;
 const GLOBAL_TRAVEL_ZOOM = 0.74;
 const FAR_CITY_DISTANCE_DEGREES = 32;
-const MAX_GLOBE_ZOOM = 3.45;
+const MAX_GLOBE_ZOOM = 12;
 const LOCAL_DETAIL_ZOOM = 3.5;
 const CITY_LABEL_ZOOM = 3.2;
 const SAFE_FIT_PROJECTION_ZOOM = 1.28;
@@ -167,29 +162,6 @@ function flattenRings(value: unknown): [number, number][][] {
   return value.flatMap((entry) => flattenRings(entry));
 }
 
-function projectPoint(
-  latitude: number,
-  longitude: number,
-  centerLongitude: number,
-  centerLatitude: number,
-  centerX: number,
-  centerY: number,
-  radius: number,
-) {
-  const phi = toRadians(latitude);
-  const lambda = toRadians(longitude - centerLongitude);
-  const phi0 = toRadians(centerLatitude);
-  const cosPhi = Math.cos(phi);
-  const cosPhi0 = Math.cos(phi0);
-  const sinPhi0 = Math.sin(phi0);
-  const depth = sinPhi0 * Math.sin(phi) + cosPhi0 * cosPhi * Math.cos(lambda);
-  return {
-    depth,
-    x: centerX + radius * cosPhi * Math.sin(lambda),
-    y: centerY - radius * (cosPhi0 * Math.sin(phi) - sinPhi0 * cosPhi * Math.cos(lambda)),
-  };
-}
-
 function stableHash(value: string): number {
   let hash = 2166136261;
   for (let index = 0; index < value.length; index += 1) {
@@ -205,44 +177,6 @@ function countrySurfaceColour(name: string, depth: number): string {
   const saturation = 18 + (hash >>> 5) % 18;
   const lightness = 10 + (hash >>> 10) % 7 + Math.max(0, depth) * 5;
   return `hsl(${hue}, ${saturation}%, ${lightness}%)`;
-}
-
-function traceVisibleRing(
-  context: CanvasRenderingContext2D,
-  ring: [number, number][],
-  longitude: number,
-  latitude: number,
-  centerX: number,
-  centerY: number,
-  radius: number,
-): { visible: number; depth: number } {
-  let drawing = false;
-  let visible = 0;
-  let depth = 0;
-  for (const [pointLongitude, pointLatitude] of ring) {
-    const point: ProjectedPoint = projectPoint(
-      pointLatitude,
-      pointLongitude,
-      longitude,
-      latitude,
-      centerX,
-      centerY,
-      radius,
-    );
-    if (point.depth <= 0.005) {
-      drawing = false;
-      continue;
-    }
-    visible += 1;
-    depth += point.depth;
-    if (!drawing) {
-      context.moveTo(point.x, point.y);
-      drawing = true;
-    } else {
-      context.lineTo(point.x, point.y);
-    }
-  }
-  return { visible, depth: visible ? depth / visible : 0 };
 }
 
 function overlayPhotos(overlay: MapOverlay): GlobePhoto[] {
@@ -396,16 +330,24 @@ export default function GlobeMap({
   onViewportChange,
 }: GlobeMapProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const baseCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const baseFrameKeyRef = useRef("");
+  const baseDrawCountRef = useRef(0);
+  const sizeRef = useRef({width: 1, height: 1});
+  const interactionUntilRef = useRef(0);
+  const markerSpriteRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const projectedMarkersRef = useRef<ProjectedMarker[]>([]);
   const rotationRef = useRef({ longitude: -8, latitude: 22 });
   const cameraTransitionRef = useRef<CameraTransition | null>(null);
   const zoomRef = useRef(1);
   const zoomDisplayRef = useRef(1);
+  const gestureRef = useRef(new MapGestures());
   const draggingRef = useRef<{ x: number; y: number; longitude: number; latitude: number } | null>(null);
   const hoveredIdRef = useRef<string | null>(null);
   const activeIdRef = useRef<string | null>(null);
   const [features, setFeatures] = useState<CountryFeature[]>([]);
+  const [detailFeatures, setDetailFeatures] = useState<Partial<Record<DetailLevel, CountryFeature[]>>>({});
   const [hoverState, setHoverState] = useState<HoverState | null>(null);
   const [selectedOverlay, setSelectedOverlay] = useState<MapOverlay | null>(null);
   const [displayedOverlay, setDisplayedOverlay] = useState<MapOverlay | null>(null);
@@ -441,9 +383,21 @@ export default function GlobeMap({
     photos: overlays.reduce((total, overlay) => total + overlay.count, 0),
   }), [overlays, stats]);
 
-  const countryRings = useMemo<CountryRing[]>(() => features.flatMap((feature) => (
-    flattenRings(feature.coordinates).map((points) => ({ name: feature.name, points }))
-  )), [features]);
+  const countryRings = useMemo(() => {
+    const prepare = (entries: CountryFeature[]) => entries.flatMap((feature) => (
+      flattenRings(feature.coordinates).map((points) => prepareRing(feature.name, points))
+    ));
+    return {world: prepare(features), regional: prepare(detailFeatures.regional ?? []),
+      detail: prepare(detailFeatures.detail ?? [])};
+  }, [features, detailFeatures]);
+  const gridRings = useMemo(() => ({5: prepareGrid(5), 10: prepareGrid(10), 20: prepareGrid(20)}), []);
+  const preparedMarkers = useMemo(() => densityOverlays.map((overlay) => ({overlay,
+    vector: unitVector(overlay.longitude, overlay.latitude),
+    radius: Math.min(6.2, 1.7 + Math.log2(Math.max(2, overlay.count)) * .36),
+  })), [densityOverlays]);
+  const countryColours = useMemo(() => new Map(Object.values(countryRings).flat().map((ring) => (
+    [ring.name, countrySurfaceColour(ring.name, .6)]
+  ))), [countryRings]);
 
   const selectedPhotos = useMemo(
     () => selectedOverlay ? overlayPhotos(selectedOverlay).slice(0, 30) : [],
@@ -630,249 +584,244 @@ export default function GlobeMap({
     return () => controller.abort();
   }, []);
 
-  const renderGlobe = useCallback((time: number) => {
-    const canvas = canvasRef.current;
+  useEffect(() => {
     const stage = stageRef.current;
-    if (!canvas || !stage) {
-      return;
-    }
-    const width = stage.clientWidth;
-    const height = stage.clientHeight;
-    const isSamsungTV = isSamsungTVRef.current;
-    const dpr = isSamsungTV ? 1 : Math.min(window.devicePixelRatio || 1, 2);
-    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
-      canvas.width = Math.round(width * dpr);
-      canvas.height = Math.round(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-    }
-    const context = canvas.getContext("2d");
-    if (!context) {
-      return;
-    }
-    context.setTransform(dpr, 0, 0, dpr, 0, 0);
-    context.clearRect(0, 0, width, height);
+    if (!stage) return;
+    const resize = () => { sizeRef.current = {width: stage.clientWidth, height: stage.clientHeight}; };
+    resize();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    observer?.observe(stage);
+    window.addEventListener("resize", resize);
+    return () => {observer?.disconnect(); window.removeEventListener("resize", resize);};
+  }, []);
 
-    const centerX = width >= 900 ? width * 0.72 : width * 0.5;
-    const centerY = height * 0.51;
+  const requestedDetail = zoom >= 4 ? "detail" : zoom >= 1.8 ? "regional" : null;
+  useEffect(() => {
+    if (!requestedDetail || detailFeatures[requestedDetail]) return;
+    const controller = new AbortController();
+    fetch(`/data/atlas-country-shapes-${requestedDetail}.json`, {signal: controller.signal})
+      .then((response) => response.ok ? response.json() : Promise.reject(new Error("Map detail unavailable")))
+      .then((payload: {features?: CountryFeature[]}) => {
+        if (Array.isArray(payload.features)) setDetailFeatures((current) => ({...current, [requestedDetail]: payload.features}));
+      })
+      .catch(() => undefined); // The offline world layer remains usable on failure.
+    return () => controller.abort();
+  }, [requestedDetail, detailFeatures]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const wheel = (event: WheelEvent) => {
+      event.preventDefault();
+      cameraTransitionRef.current = null;
+      zoomRef.current = Math.max(.72, Math.min(MAX_GLOBE_ZOOM, zoomRef.current * Math.exp(-event.deltaY * .0015)));
+      interactionUntilRef.current = performance.now() + 180;
+      setIsPaused(true);
+    };
+    canvas.addEventListener("wheel", wheel, {passive: false});
+    return () => canvas.removeEventListener("wheel", wheel);
+  }, []);
+
+  const renderGlobe = useCallback((time: number) => {
+    const canvas = canvasRef.current, baseCanvas = baseCanvasRef.current;
+    if (!canvas || !baseCanvas) return;
+    const {width, height} = sizeRef.current;
+    if (width <= 1 || height <= 1) return;
+    const isSamsungTV = isSamsungTVRef.current;
+    const moving = gestureRef.current.active || cameraTransitionRef.current !== null || time < interactionUntilRef.current;
+    const dpr = renderPixelRatio(window.devicePixelRatio, width, height, moving, isSamsungTV);
+    for (const layer of [canvas, baseCanvas]) {
+      if (layer.width !== Math.round(width * dpr) || layer.height !== Math.round(height * dpr)) {
+        layer.width = Math.round(width * dpr); layer.height = Math.round(height * dpr);
+        baseFrameKeyRef.current = "";
+      }
+    }
+    const overlayContext = canvas.getContext("2d"), context = baseCanvas.getContext("2d");
+    if (!context || !overlayContext) return;
+    const centerX = width >= 900 ? width * .72 : width * .5, centerY = height * .51;
     const currentZoom = zoomRef.current;
-    const baseRadius = Math.max(120, Math.min(width * 0.39, height * 0.46));
-    const projectionZoom = Math.max(SAFE_FIT_PROJECTION_ZOOM, currentZoom);
-    const radius = baseRadius * projectionZoom;
+    const baseRadius = Math.max(120, Math.min(width * .39, height * .46));
+    const radius = baseRadius * Math.max(SAFE_FIT_PROJECTION_ZOOM, currentZoom);
     const useViewportClip = currentZoom >= LOCAL_DETAIL_ZOOM;
     const showLocalDetail = currentZoom >= CITY_LABEL_ZOOM;
-    const { longitude, latitude } = rotationRef.current;
-
-    // Older Samsung TV browsers fail to paint very large radial gradients and
-    // circular clips. At city zoom the globe edge is off-screen anyway, so a
-    // viewport-sized surface preserves the same view without oversized paths.
-    const atmosphereRadius = useViewportClip
-      ? Math.max(width, height) * 0.82
-      : radius * 1.08;
-    const atmosphere = context.createRadialGradient(
-      centerX - Math.min(radius, width) * 0.28,
-      centerY - Math.min(radius, height) * 0.32,
-      Math.min(baseRadius * 0.2, atmosphereRadius * 0.08),
-      centerX,
-      centerY,
-      atmosphereRadius,
-    );
-    atmosphere.addColorStop(0, "#17343a");
-    atmosphere.addColorStop(0.38, "#0a2025");
-    atmosphere.addColorStop(0.76, "#041216");
-    atmosphere.addColorStop(0.94, "#010809");
-    atmosphere.addColorStop(1, "#000");
-    context.fillStyle = atmosphere;
-    context.shadowColor = "rgba(103, 236, 224, 0.34)";
-    context.shadowBlur = useViewportClip ? 0 : 28;
-    if (useViewportClip) {
-      context.fillRect(0, 0, width, height);
-    } else {
-      context.beginPath();
-      context.arc(centerX, centerY, radius, 0, Math.PI * 2);
-      context.fill();
-    }
-    context.shadowBlur = 0;
-
-    context.save();
-    if (!useViewportClip) {
-      context.beginPath();
-      context.arc(centerX, centerY, radius - 1, 0, Math.PI * 2);
-      context.clip();
-    }
-    // Canvas pixels are already bounded by the viewport. Avoid an explicit
-    // rectangular clip at city zoom: Samsung TV browsers drop stroked paths
-    // inside that clip even though fills and markers continue to render.
-
-    // Build the earth from local vector boundaries. This keeps the detailed
-    // map available offline and avoids WebGL texture failures on older TVs.
-    context.strokeStyle = currentZoom >= 2.5
-      ? "rgba(159, 245, 234, 0.82)"
-      : "rgba(139, 237, 226, 0.66)";
-    context.lineWidth = showLocalDetail
-      ? 0.84
-      : Math.max(0.68, Math.min(1.25, radius / 560));
-    for (const countryRing of countryRings) {
-      context.beginPath();
-      const projected = traceVisibleRing(
-        context,
-        countryRing.points,
-        longitude,
-        latitude,
+    const {longitude, latitude} = rotationRef.current;
+    const view = projection(longitude, latitude, centerX, centerY, radius);
+    const level = detailLevel(currentZoom, moving);
+    const rings: PreparedRing[] = countryRings[level].length ? countryRings[level]
+      : level === "detail" && countryRings.regional.length ? countryRings.regional : countryRings.world;
+    const key = `${width}/${height}/${dpr}/${longitude}/${latitude}/${currentZoom}/${level}/${activeIdRef.current}`;
+    if (key !== baseFrameKeyRef.current) {
+      const started = performance.now();
+      context.setTransform(dpr, 0, 0, dpr, 0, 0);
+      context.clearRect(0, 0, width, height);
+      // Older Samsung TV browsers fail to paint very large radial gradients and
+      // circular clips. At city zoom the globe edge is off-screen anyway, so a
+      // viewport-sized surface preserves the same view without oversized paths.
+      const atmosphereRadius = useViewportClip
+        ? Math.max(width, height) * 0.82
+        : radius * 1.08;
+      const atmosphere = context.createRadialGradient(
+        centerX - Math.min(radius, width) * 0.28,
+        centerY - Math.min(radius, height) * 0.32,
+        Math.min(baseRadius * 0.2, atmosphereRadius * 0.08),
         centerX,
         centerY,
-        radius,
+        atmosphereRadius,
       );
-      if (projected.visible < 3) {
-        continue;
+      atmosphere.addColorStop(0, "#17343a");
+      atmosphere.addColorStop(0.38, "#0a2025");
+      atmosphere.addColorStop(0.76, "#041216");
+      atmosphere.addColorStop(0.94, "#010809");
+      atmosphere.addColorStop(1, "#000");
+      context.fillStyle = atmosphere;
+      context.shadowColor = "rgba(103, 236, 224, 0.34)";
+      context.shadowBlur = useViewportClip ? 0 : 28;
+      if (useViewportClip) {
+        context.fillRect(0, 0, width, height);
+      } else {
+        context.beginPath();
+        context.arc(centerX, centerY, radius, 0, Math.PI * 2);
+        context.fill();
       }
-      context.fillStyle = countrySurfaceColour(countryRing.name, projected.depth);
-      context.fill();
-      context.stroke();
-    }
-
-    // A directional sheen gives the locally-rendered vector land a spherical
-    // relief treatment similar to a lit satellite globe without remote tiles.
-    const earthLight = context.createRadialGradient(
-      centerX - Math.min(radius, width) * 0.3,
-      centerY - Math.min(radius, height) * 0.32,
-      0,
-      centerX,
-      centerY,
-      useViewportClip ? Math.max(width, height) * 0.8 : radius,
-    );
-    earthLight.addColorStop(0, "rgba(164, 218, 184, 0.15)");
-    earthLight.addColorStop(0.48, "rgba(18, 68, 60, 0.04)");
-    earthLight.addColorStop(1, "rgba(0, 0, 0, 0.34)");
-    context.fillStyle = earthLight;
-    if (useViewportClip) {
-      context.fillRect(0, 0, width, height);
-    } else {
-      context.beginPath();
-      context.arc(centerX, centerY, radius, 0, Math.PI * 2);
-      context.fill();
-    }
-
-    const gridStep = showLocalDetail ? (isSamsungTV ? 10 : 5) : currentZoom >= 2 ? 10 : 20;
-    context.strokeStyle = showLocalDetail
-      ? "rgba(126, 222, 213, 0.13)"
-      : "rgba(126, 222, 213, 0.1)";
-    context.lineWidth = showLocalDetail ? 0.42 : 0.62;
-    for (let lat = -80; lat <= 80; lat += gridStep) {
-      context.beginPath();
-      let drawing = false;
-      for (let lon = -180; lon <= 180; lon += 3) {
-        const point = projectPoint(lat, lon, longitude, latitude, centerX, centerY, radius);
-        if (point.depth <= 0) {
-          drawing = false;
-          continue;
-        }
-        if (!drawing) {
-          context.moveTo(point.x, point.y);
-          drawing = true;
-        } else {
-          context.lineTo(point.x, point.y);
-        }
-      }
-      context.stroke();
-    }
-    for (let lon = -180; lon < 180; lon += gridStep) {
-      context.beginPath();
-      let drawing = false;
-      for (let lat = -88; lat <= 88; lat += 2) {
-        const point = projectPoint(lat, lon, longitude, latitude, centerX, centerY, radius);
-        if (point.depth <= 0) {
-          drawing = false;
-          continue;
-        }
-        if (!drawing) {
-          context.moveTo(point.x, point.y);
-          drawing = true;
-        } else {
-          context.lineTo(point.x, point.y);
-        }
-      }
-      context.stroke();
-    }
-
-    const projectedMarkers = densityOverlays
-      .map((overlay) => {
-        const point = projectPoint(
-          overlay.latitude,
-          overlay.longitude,
-          longitude,
-          latitude,
-          centerX,
-          centerY,
-          radius,
-        );
-        const markerRadius = Math.min(6.2, 1.7 + Math.log2(Math.max(2, overlay.count)) * 0.36);
-        return {
-          overlay,
-          ...point,
-          anchorX: point.x,
-          anchorY: point.y,
-          radius: markerRadius,
-        } as ProjectedMarker;
-      })
-      .filter((marker) => marker.depth > 0.02)
-      .sort((left, right) => left.depth - right.depth);
-    const markers = projectedMarkers;
-    markers.sort((left, right) => left.depth - right.depth);
-    projectedMarkersRef.current = markers;
-    for (const marker of markers) {
-      drawDensityDot(
-        context,
-        marker,
-        time,
-        marker.overlay.id === hoveredIdRef.current,
-        marker.overlay.id === activeIdRef.current,
-      );
-    }
-    if (currentZoom >= CITY_LABEL_ZOOM) {
-      const occupied: Array<{ left: number; right: number; top: number; bottom: number }> = [];
-      const visibleLabels = markers
-        .filter((marker) => (
-          marker.depth > 0.3
-          && marker.x > 20
-          && marker.x < width - 120
-          && marker.y > 20
-          && marker.y < height - 86
-        ))
-        .sort((left, right) => {
-          const leftActive = left.overlay.id === activeIdRef.current ? 1 : 0;
-          const rightActive = right.overlay.id === activeIdRef.current ? 1 : 0;
-          return rightActive - leftActive || right.overlay.count - left.overlay.count;
-        })
-        .slice(0, isSamsungTV ? 12 : 18);
-      for (const marker of visibleLabels) {
-        drawCityLabel(context, marker, marker.overlay.id === activeIdRef.current, occupied);
-      }
-    }
-    context.restore();
-
-    if (!useViewportClip) {
-      context.strokeStyle = "rgba(160, 244, 235, 0.62)";
-      context.lineWidth = 1.1;
-      context.shadowColor = "rgba(106, 238, 225, 0.5)";
-      context.shadowBlur = 12;
-      context.beginPath();
-      context.arc(centerX, centerY, radius, 0, Math.PI * 2);
-      context.stroke();
       context.shadowBlur = 0;
+
+      context.save();
+      if (!useViewportClip) {
+        context.beginPath();
+        context.arc(centerX, centerY, radius - 1, 0, Math.PI * 2);
+        context.clip();
+      }
+      // Canvas pixels are already bounded by the viewport. Avoid an explicit
+      // rectangular clip at city zoom: Samsung TV browsers drop stroked paths
+      // inside that clip even though fills and markers continue to render.
+
+      // Build the earth from local vector boundaries. This keeps the detailed
+      // map available offline and avoids WebGL texture failures on older TVs.
+      context.strokeStyle = currentZoom >= 2.5
+        ? "rgba(159, 245, 234, 0.82)"
+        : "rgba(139, 237, 226, 0.66)";
+      context.lineWidth = showLocalDetail
+        ? 0.84
+        : Math.max(0.68, Math.min(1.25, radius / 560));
+      let drawnVertices = 0;
+      for (const countryRing of rings) {
+        if (!ringVisible(countryRing, view, width, height)) continue;
+        context.beginPath();
+        const visible = traceRing(context, countryRing, view);
+        drawnVertices += visible;
+        if (visible < 3) continue;
+        context.fillStyle = countryColours.get(countryRing.name) ?? "#19382f";
+        context.fill();
+        context.stroke();
+      }
+
+      // A directional sheen gives the locally-rendered vector land a spherical
+      // relief treatment similar to a lit satellite globe without remote tiles.
+      const earthLight = context.createRadialGradient(
+        centerX - Math.min(radius, width) * 0.3,
+        centerY - Math.min(radius, height) * 0.32,
+        0,
+        centerX,
+        centerY,
+        useViewportClip ? Math.max(width, height) * 0.8 : radius,
+      );
+      earthLight.addColorStop(0, "rgba(164, 218, 184, 0.15)");
+      earthLight.addColorStop(0.48, "rgba(18, 68, 60, 0.04)");
+      earthLight.addColorStop(1, "rgba(0, 0, 0, 0.34)");
+      context.fillStyle = earthLight;
+      if (useViewportClip) {
+        context.fillRect(0, 0, width, height);
+      } else {
+        context.beginPath();
+        context.arc(centerX, centerY, radius, 0, Math.PI * 2);
+        context.fill();
+      }
+
+      const gridStep: 5 | 10 | 20 = moving ? 20 : showLocalDetail ? (isSamsungTV ? 10 : 5) : currentZoom >= 2 ? 10 : 20;
+      context.strokeStyle = showLocalDetail ? "rgba(126, 222, 213, 0.13)" : "rgba(126, 222, 213, 0.1)";
+      context.lineWidth = showLocalDetail ? .42 : .62;
+      context.beginPath();
+      for (const ring of gridRings[gridStep]) traceRing(context, ring, view);
+      context.stroke();
+
+      const markers: ProjectedMarker[] = [];
+      for (const marker of preparedMarkers) {
+        const point = projectVector(marker.vector, view);
+        if (point.depth <= .02 || point.x < -30 || point.x > width + 30 || point.y < -30 || point.y > height + 30) continue;
+        markers.push({...marker, ...point, anchorX: point.x, anchorY: point.y});
+      }
+      markers.sort((left, right) => left.depth - right.depth);
+      projectedMarkersRef.current = markers;
+      if (!markerSpriteRef.current) {
+        const sprite = document.createElement("canvas"); sprite.width = sprite.height = 64;
+        const painter = sprite.getContext("2d")!;
+        const glow = painter.createRadialGradient(32, 32, 0, 32, 32, 32);
+        glow.addColorStop(0, "rgba(255,91,76,.92)"); glow.addColorStop(.28, "rgba(255,42,36,.54)"); glow.addColorStop(1,"rgba(255,24,20,0)");
+        painter.fillStyle = glow; painter.fillRect(0, 0, 64, 64);
+        painter.fillStyle = "#ff3128"; painter.beginPath(); painter.arc(32, 32, 32 / 2.15, 0, Math.PI * 2); painter.fill();
+        markerSpriteRef.current = sprite;
+      }
+      for (const marker of markers) {
+        const r = marker.radius * 2.15;
+        context.globalAlpha = Math.max(.38, Math.min(1, marker.depth * 1.45));
+        context.drawImage(markerSpriteRef.current, marker.x - r, marker.y - r, r * 2, r * 2);
+      }
+      context.globalAlpha = 1;
+      if (!moving && currentZoom >= CITY_LABEL_ZOOM) {
+        const occupied: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+        const visibleLabels = markers
+          .filter((marker) => (
+            marker.depth > 0.3
+            && marker.x > 20
+            && marker.x < width - 120
+            && marker.y > 20
+            && marker.y < height - 86
+          ))
+          .sort((left, right) => {
+            const leftActive = left.overlay.id === activeIdRef.current ? 1 : 0;
+            const rightActive = right.overlay.id === activeIdRef.current ? 1 : 0;
+            return rightActive - leftActive || right.overlay.count - left.overlay.count;
+          })
+          .slice(0, isSamsungTV ? 12 : 18);
+        for (const marker of visibleLabels) {
+          drawCityLabel(context, marker, marker.overlay.id === activeIdRef.current, occupied);
+        }
+      }
+      context.restore();
+
+      if (!useViewportClip) {
+        context.strokeStyle = "rgba(160, 244, 235, 0.62)";
+        context.lineWidth = 1.1;
+        context.shadowColor = "rgba(106, 238, 225, 0.5)";
+        context.shadowBlur = 12;
+        context.beginPath();
+        context.arc(centerX, centerY, radius, 0, Math.PI * 2);
+        context.stroke();
+        context.shadowBlur = 0;
+      }
+      baseFrameKeyRef.current = key;
+      baseCanvas.dataset.detail = rings === countryRings.detail ? "detail" : rings === countryRings.regional ? "regional" : "world";
+      baseCanvas.dataset.vertices = String(drawnVertices);
+      baseCanvas.dataset.draws = String(++baseDrawCountRef.current);
+      baseCanvas.dataset.drawMs = (performance.now() - started).toFixed(2);
     }
-  }, [countryRings, densityOverlays]);
+    // Only the two animated highlights redraw while the camera is stationary.
+    overlayContext.setTransform(dpr, 0, 0, dpr, 0, 0);
+    overlayContext.clearRect(0, 0, width, height);
+    for (const marker of projectedMarkersRef.current) {
+      const active = marker.overlay.id === activeIdRef.current, hovered = marker.overlay.id === hoveredIdRef.current;
+      if (active || hovered) drawDensityDot(overlayContext, marker, time, hovered, active);
+    }
+  }, [countryRings, preparedMarkers, gridRings, countryColours]);
 
   useEffect(() => {
     let frame = 0;
     let previousTime = performance.now();
     let lastRenderTime = 0;
+    let lastUiTime = 0;
+    baseFrameKeyRef.current = "";
     const updateZoom = (target: number, ease: number) => {
       zoomRef.current += (target - zoomRef.current) * ease;
-      if (Math.abs(zoomRef.current - zoomDisplayRef.current) >= 0.025) {
-        zoomDisplayRef.current = zoomRef.current;
-        setZoom(zoomRef.current);
-      }
     };
     const animate = (time: number) => {
       const delta = Math.min(40, time - previousTime);
@@ -920,7 +869,14 @@ export default function GlobeMap({
           }
         }
       }
-      if (!isSamsungTVRef.current || time - lastRenderTime >= 30) {
+      if (time - lastUiTime >= 120 && Math.abs(zoomRef.current - zoomDisplayRef.current) >= .015) {
+        zoomDisplayRef.current = zoomRef.current;
+        setZoom(zoomRef.current);
+        lastUiTime = time;
+      }
+      const moving = gestureRef.current.active || cameraTransitionRef.current !== null || time < interactionUntilRef.current;
+      const interval = isSamsungTVRef.current ? 30 : moving ? 0 : 32;
+      if (!document.hidden && time - lastRenderTime >= interval) {
         renderGlobe(time);
         lastRenderTime = time;
       }
@@ -972,64 +928,70 @@ export default function GlobeMap({
       </div>
 
       <div className="globeStage" ref={stageRef}>
+        <canvas aria-hidden="true" className="globeCanvas" ref={baseCanvasRef} style={{pointerEvents: "none"}} />
         <canvas
           aria-label="Interactive 3D globe showing photo concentration by city"
           className="globeCanvas"
           onPointerDown={(event) => {
+            if (event.pointerType === "mouse" && event.button !== 0) return;
             const point = pointerPosition(event);
+            hoveredIdRef.current = null;
+            if (hoverState) setHoverState(null);
+            interactionUntilRef.current = performance.now() + 180;
             event.currentTarget.setPointerCapture(event.pointerId);
-            draggingRef.current = {
-              ...point,
-              longitude: rotationRef.current.longitude,
-              latitude: rotationRef.current.latitude,
-            };
+            gestureRef.current.start(event.pointerId, point, { ...rotationRef.current, zoom: zoomRef.current });
+            cameraTransitionRef.current = null;
+            draggingRef.current = { ...point, ...rotationRef.current };
           }}
           onPointerMove={(event) => {
             const point = pointerPosition(event);
-            if (draggingRef.current) {
-              const drag = draggingRef.current;
-              rotationRef.current.longitude = normalizeLongitude(drag.longitude - (point.x - drag.x) * 0.28 / zoomRef.current);
-              rotationRef.current.latitude = Math.max(-70, Math.min(70, drag.latitude + (point.y - drag.y) * 0.2 / zoomRef.current));
+            const result = gestureRef.current.move(event.pointerId, point, MAX_GLOBE_ZOOM);
+            if (result) {
+              rotationRef.current = { longitude: result.longitude, latitude: result.latitude };
+              zoomRef.current = result.zoom;
+              interactionUntilRef.current = performance.now() + 180;
+              if (gestureRef.current.moved && !isPaused) setIsPaused(true);
               cameraTransitionRef.current = null;
-              setHoverState(null);
               hoveredIdRef.current = null;
               return;
             }
+            if (event.pointerType === "touch") return;
             const marker = findMarker(point.x, point.y);
-            hoveredIdRef.current = marker?.overlay.id ?? null;
-            setHoverState(marker ? { overlay: marker.overlay, x: point.x, y: point.y } : null);
+            const nextId = marker?.overlay.id ?? null;
+            if (nextId !== hoveredIdRef.current) {
+              hoveredIdRef.current = nextId;
+              setHoverState(marker ? { overlay: marker.overlay, x: point.x, y: point.y } : null);
+            }
             event.currentTarget.style.cursor = marker ? "pointer" : "grab";
           }}
           onPointerUp={(event) => {
             const point = pointerPosition(event);
-            const drag = draggingRef.current;
-            draggingRef.current = null;
-            if (drag && Math.hypot(point.x - drag.x, point.y - drag.y) < 5) {
+            const tap = gestureRef.current.end(event.pointerId, point, { ...rotationRef.current, zoom: zoomRef.current });
+            if (!gestureRef.current.active) draggingRef.current = null;
+            if (tap) {
               const marker = findMarker(point.x, point.y);
               if (marker) {
                 const selectedIndex = densityOverlays.findIndex((overlay) => overlay.id === marker.overlay.id);
-                if (selectedIndex >= 0) {
-                  setTourIndex(selectedIndex);
-                }
+                if (selectedIndex >= 0) setTourIndex(selectedIndex);
                 openCityGallery(marker.overlay);
                 setHoverState(null);
               }
             }
-            event.currentTarget.releasePointerCapture(event.pointerId);
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+          }}
+          onPointerCancel={(event) => {
+            gestureRef.current.end(event.pointerId, pointerPosition(event), { ...rotationRef.current, zoom: zoomRef.current }, true);
+            if (!gestureRef.current.active) draggingRef.current = null;
+          }}
+          onLostPointerCapture={(event) => {
+            gestureRef.current.end(event.pointerId, pointerPosition(event), { ...rotationRef.current, zoom: zoomRef.current }, true);
+            if (!gestureRef.current.active) draggingRef.current = null;
           }}
           onPointerLeave={() => {
-            draggingRef.current = null;
             hoveredIdRef.current = null;
             setHoverState(null);
           }}
-          onWheel={(event) => {
-            event.preventDefault();
-            const nextZoom = Math.max(0.72, Math.min(MAX_GLOBE_ZOOM, zoomRef.current - event.deltaY * 0.001));
-            cameraTransitionRef.current = null;
-            zoomRef.current = nextZoom;
-            zoomDisplayRef.current = nextZoom;
-            setZoom(nextZoom);
-          }}
+
           ref={canvasRef}
           role="img"
         />
@@ -1232,7 +1194,7 @@ export default function GlobeMap({
         </div>
 
         <p className="globeHint">
-          {isRandomTour ? "Random city tour" : "Geographic city tour"} · {cityStaySeconds}s per city · Drag to explore
+          {isRandomTour ? "Random city tour" : "Geographic city tour"} · {cityStaySeconds}s per city · Drag to explore · Pinch to zoom
         </p>
 
         {hoverState ? (

@@ -22,6 +22,7 @@ from app.schemas.analysis import (
     AnalysisStatsResponse,
 )
 from app.services.embeddings import build_embedding_provider
+from app.services.people import invalidate_face_index, replace_media_faces
 from app.services.previews import warm_media_preview
 from app.services.summary_store import refresh_media_items_summaries
 from app.services.vector_store import VectorStore
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 class AnalysisQueueService:
     CLAIM_RETRY_ATTEMPTS = 3
+    MAX_ANALYSIS_ATTEMPTS = 3
     CLAIM_RETRY_DELAY_SECONDS = 0.25
     RESULT_RETRY_ATTEMPTS = 10
     RESULT_RETRY_DELAY_SECONDS = 1.0
@@ -131,6 +133,7 @@ class AnalysisQueueService:
                         MediaItem.deleted_at.is_(None),
                         MediaItem.media_type == "image",
                         MediaItem.analysis_status == status,
+                        self._analysis_eligible_clause(),
                     )
                 )
                 .order_by(MediaItem.indexed_at.asc(), MediaItem.id.asc())
@@ -187,6 +190,7 @@ class AnalysisQueueService:
                 and_(
                     MediaItem.deleted_at.is_(None),
                     MediaItem.media_type == "image",
+                    self._analysis_eligible_clause(),
                     clause,
                 )
             )
@@ -250,6 +254,7 @@ class AnalysisQueueService:
                         MediaItem.id == media_id,
                         MediaItem.deleted_at.is_(None),
                         MediaItem.media_type == "image",
+                        self._analysis_eligible_clause(),
                         or_(
                             MediaItem.analysis_status.in_([AnalysisStatus.PENDING.value, AnalysisStatus.FAILED.value]),
                             and_(
@@ -414,6 +419,13 @@ class AnalysisQueueService:
                 }
                 item.metadata_json = metadata_json
                 item.embedding = self.embedder.embed_document(build_embedding_source(item))
+                if body.faces_json is not None:
+                    replace_media_faces(
+                        db,
+                        item.id,
+                        body.faces_json,
+                        threshold=getattr(self.settings, "face_match_threshold", None),
+                    )
 
                 response_media_id = item.id
                 response_status = item.analysis_status
@@ -422,6 +434,7 @@ class AnalysisQueueService:
                 break
             except OperationalError as exc:
                 db.rollback()
+                invalidate_face_index(db)
                 if not self._is_transient_sqlite_lock(exc):
                     raise
                 result_error = exc
@@ -622,6 +635,18 @@ class AnalysisQueueService:
             if not self._is_transient_sqlite_lock(exc):
                 raise
             return 0
+
+    @staticmethod
+    def _analysis_eligible_clause():
+        # AppleDouble files carry Finder metadata, not image content. Limit
+        # automatic failure retries so one corrupt image cannot monopolize a queue.
+        return and_(
+            ~MediaItem.filename.startswith("._", autoescape=True),
+            or_(
+                MediaItem.analysis_status != AnalysisStatus.FAILED.value,
+                func.coalesce(MediaItem.analysis_attempts, 0) < AnalysisQueueService.MAX_ANALYSIS_ATTEMPTS,
+            ),
+        )
 
     @staticmethod
     def _status_clause(status: str, *, analysis_model: str | None = None, analysis_version: str | None = None):

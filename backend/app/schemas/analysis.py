@@ -40,6 +40,12 @@ class AnalysisClaimRequest(BaseModel):
     analysis_version: str = "florence2-base-ft-v1"
 
 
+class FaceDetectionPayload(BaseModel):
+    bbox: list[float] = Field(min_length=4, max_length=4)
+    det_score: float = 0.0
+    embedding: list[float] = Field(min_length=8, max_length=4096)
+
+
 class AnalysisResultRequest(BaseModel):
     worker_id: str
     status: Literal["completed", "failed"] = "completed"
@@ -52,7 +58,30 @@ class AnalysisResultRequest(BaseModel):
     objects_json: list[str] = Field(default_factory=list)
     landmarks_json: list[str] = Field(default_factory=list)
     scene_json: dict[str, Any] = Field(default_factory=dict)
+    faces_json: list[FaceDetectionPayload] | None = None
     error: str | None = None
+
+
+class FaceUpdateRequest(BaseModel):
+    faces_json: list[FaceDetectionPayload] = Field(default_factory=list)
+    worker_id: str | None = None
+
+
+class FaceUpdateResponse(BaseModel):
+    media_id: str
+    face_count: int = 0
+    new_people: int = 0
+
+
+class FaceBackfillJob(BaseModel):
+    id: str
+    filename: str
+    source_path: str
+    stream_url: str
+
+
+class FaceBackfillListResponse(BaseModel):
+    jobs: list[FaceBackfillJob] = Field(default_factory=list)
 
 
 class AnalysisResultResponse(BaseModel):

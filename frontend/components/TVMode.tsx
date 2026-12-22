@@ -152,12 +152,31 @@ function preloadWallCoverImages(home: TVHomeResponse): Promise<void> {
   }))).then(() => undefined);
 }
 
-export function TVMode() {
+export function TVMode({ initialScreen = "home" }: { initialScreen?: TVScreen }) {
   const [home, setHome] = useState<TVHomeResponse | null>(null);
   const [homeLoading, setHomeLoading] = useState(true);
   const [homeError, setHomeError] = useState<string | null>(null);
   const [tripOffset, setTripOffset] = useState(0);
-  const [screen, setScreen] = useState<TVScreen>("home");
+  const [screen, setScreenState] = useState<TVScreen>(initialScreen);
+  const screenRef = useRef<TVScreen>(initialScreen);
+  const setScreen = useCallback((next: TVScreen | ((current: TVScreen) => TVScreen)) => {
+    const target = typeof next === "function" ? next(screenRef.current) : next;
+    const path = target === "geomap" ? "/map/" : "/tv/";
+    if (window.location.pathname.replace(/\/$/, "") !== path.replace(/\/$/, "")) {
+      window.history.pushState({ ...window.history.state }, "", path);
+    }
+    screenRef.current = target;
+    setScreenState(target);
+  }, []);
+  useEffect(() => {
+    const restore = () => {
+      const target = window.location.pathname.replace(/\/$/, "") === "/map" ? "geomap" : "home";
+      screenRef.current = target;
+      setScreenState(target);
+    };
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
   const [focusIndex, setFocusIndex] = useState(0);
   const [tripFrameOrientations, setTripFrameOrientations] = useState<Record<string, TripFrameOrientation>>({});
   const [activePlaylist, setActivePlaylist] = useState<TVPlaylistResponse | null>(null);
@@ -276,7 +295,7 @@ export function TVMode() {
 
     void fetchMapPoints(
       {
-        analysisStatus: "completed",
+        // GPS/location metadata is usable before AI caption analysis completes.
         bbox: geoMapBbox ?? undefined,
         visualMode: "fills",
         zoom: geoMapZoom,

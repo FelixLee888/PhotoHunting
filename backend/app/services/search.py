@@ -5,16 +5,22 @@ from datetime import datetime, time
 from math import asin, cos, radians, sin, sqrt
 import re
 
-from sqlalchemy import Text, and_, case, cast, func, literal, or_, select
+from sqlalchemy import Text, and_, case, cast, func, literal, not_, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.models import MediaItem, MediaSegment
+from app.models import FaceDetection, MediaItem, MediaSegment, Person
 from app.schemas.common import Explanation, MediaCard
 from app.schemas.search import SearchRequest, SearchResponse
 from app.services.embeddings import build_embedding_provider, cosine_similarity
 from app.services.previews import preview_url_for_media
 from app.services.vector_store import VectorStore
+from app.services.search_intent import (
+    animal_color_exclusions,
+    animal_color_patterns,
+    resolve_search,
+    subject_groups,
+)
 
 TOKEN_PATTERN = re.compile(r"[a-z0-9]+")
 QUERY_STOP_WORDS = {
@@ -81,20 +87,125 @@ class SearchService:
         self.embedder = build_embedding_provider(settings)
 
     def search(self, db: Session, request: SearchRequest) -> SearchResponse:
+        effective, intent, interpretation, parser = resolve_search(request, self.settings)
+        matched_people: list[tuple[str, str]] = []
+        if not request.person_ids and not request.person:
+            matched_people = self._detect_named_people(db, request.query)
+        if matched_people:
+            effective = effective.model_copy(deep=True)
+            effective.person_ids = list(dict.fromkeys(person_id for person_id, _ in matched_people))
+            effective.query = self._strip_person_names(
+                effective.query, [name for _, name in matched_people]
+            )
+            if intent is not None:
+                effective._subject_groups = subject_groups(effective.query) or None
+        if effective.person_ids or effective.person:
+            if effective is request:
+                effective = effective.model_copy(deep=True)
+            effective._person_labels = self._person_labels(
+                db, effective.person_ids, effective.person
+            )
+        result = self._search(db, effective)
+        if intent is not None:
+            result.query = request.query.strip()
+            result.search_context = intent
+            result.interpretation = interpretation
+            result.interpreted_filters.update(subject_query=intent.subject_query, location=intent.location, query_parser=parser)
+        return result
+
+    @staticmethod
+    def _detect_named_people(db: Session, query: str) -> list[tuple[str, str]]:
+        query = (query or "").strip()
+        if not query:
+            return []
+        rows = db.execute(
+            select(Person.id, Person.name).where(Person.name.is_not(None))
+        ).all()
+        matched: list[tuple[str, str]] = []
+        for person_id, name in sorted(rows, key=lambda row: len(row[1] or ""), reverse=True):
+            cleaned = (name or "").strip()
+            if not cleaned:
+                continue
+            if re.search(r"(?i)(?<!\w)" + re.escape(cleaned) + r"(?!\w)", query):
+                matched.append((person_id, cleaned))
+        return matched
+
+    @staticmethod
+    def _strip_person_names(query: str, names: list[str]) -> str:
+        stripped = query or ""
+        for name in sorted({name.strip() for name in names if name and name.strip()}, key=len, reverse=True):
+            stripped = re.sub(r"(?i)(?<!\w)" + re.escape(name) + r"(?!\w)", " ", stripped)
+        stripped = re.sub(r"\s+", " ", stripped).strip(" ,.;:!?-")
+        # Drop leading request words/prepositions left behind by the name
+        # ("photos of Alice in Japan" -> "Japan", "Alice at the beach" -> "beach").
+        stripped = re.sub(
+            r"(?i)^(?:(?:and|or|in|at|from|on|by|near|with|of|for|showing|"
+            r"photo(?:s)?|picture(?:s)?|image(?:s)?|video(?:s)?|show|find|me|my)\b[\s,:-]*)+",
+            "",
+            stripped,
+        ).strip(" ,.;:!?-")
+        if not stripped:
+            return ""
+        meaningful = re.sub(r"(?i)\b(?:the|a|an|some|any|all|please|search|where|is|are)\b", " ", stripped)
+        meaningful = re.sub(r"[\s,.;:!?'\"-]+", " ", meaningful).strip()
+        return stripped if meaningful else ""
+
+    @staticmethod
+    def _person_labels(db: Session, person_ids: list[str], person: str | None) -> list[str]:
+        labels: list[str] = []
+        if person and person.strip():
+            labels.append(person.strip())
+        if person_ids:
+            rows = db.execute(
+                select(Person.name).where(Person.id.in_(list(person_ids)))
+            ).scalars().all()
+            labels.extend((name or "Unnamed person") for name in rows)
+        return list(dict.fromkeys(labels))
+
+    def _search(self, db: Session, request: SearchRequest) -> SearchResponse:
         query = request.query.strip()
         interpreted_filters = self._interpreted_filters(request)
         page_offset = max(request.offset, 0)
         page_limit = max(request.limit, 1)
 
+        if request.sort in {"newest", "oldest"}:
+            return self._chronological_search(db, request, query, page_offset, page_limit)
+
         if not query:
-            recent_items = self._recent_candidates(db, request, page_limit)
-            visible_items = recent_items[page_offset: page_offset + page_limit]
+            conditions = list(self._base_conditions(request))
+            statement = (
+                select(*self._projection_columns(), literal(0.0).label("sql_score"))
+                .where(and_(*conditions))
+                .order_by(
+                    func.coalesce(MediaItem.date_taken, MediaItem.indexed_at).desc(),
+                    MediaItem.id.asc(),
+                )
+            )
+            if request.near_latitude is not None and request.near_longitude is not None and request.near_radius_km:
+                total_count = 0
+                visible_items = []
+                for row in db.execute(statement.execution_options(yield_per=256)):
+                    item = self._candidate_from_row(row)
+                    if not self._apply_near_filter([item], request):
+                        continue
+                    if page_offset <= total_count < page_offset + page_limit:
+                        visible_items.append(item)
+                    total_count += 1
+            else:
+                total_count = int(
+                    db.execute(select(func.count(MediaItem.id)).where(and_(*conditions))).scalar() or 0
+                )
+                visible_items = [
+                    self._candidate_from_row(row)
+                    for row in db.execute(statement.offset(page_offset).limit(page_limit))
+                ]
+            cards = [self._to_card(item) for item in visible_items]
             return SearchResponse(
                 query="",
                 interpreted_filters=interpreted_filters,
-                explanation=self._summary("", [self._to_card(item) for item in visible_items], interpreted_filters),
-                total_count=len(recent_items),
-                results=[self._to_card(item) for item in visible_items],
+                explanation=self._summary("", cards, interpreted_filters),
+                total_count=total_count,
+                results=cards,
             )
 
         total_count = self._search_total_count(db, request, query)
@@ -161,6 +272,50 @@ class SearchService:
             results=results,
         )
 
+    def _chronological_search(self, db: Session, request: SearchRequest, query: str,
+                              offset: int, limit: int) -> SearchResponse:
+        """Sort the full matching set before pagination, without a relevance cutoff."""
+        conditions = list(self._base_conditions(request))
+        if query:
+            term_groups = self._query_token_groups(query, include_synonyms=False)
+            if not term_groups:
+                return SearchResponse(query=query, interpreted_filters=self._interpreted_filters(request),
+                                      explanation="No results matched the current query.", total_count=0, results=[])
+            conditions.append(self._query_match(request, term_groups))
+        ascending = request.sort == "oldest"
+        date_order = MediaItem.date_taken.asc() if ascending else MediaItem.date_taken.desc()
+        # Undated photos stay last in both directions. ID breaks equal-date ties
+        # so consecutive offset pages cannot reshuffle the same day's photos.
+        statement = (select(*self._projection_columns(), literal(0.0).label("sql_score"))
+                     .where(and_(*conditions))
+                     .order_by(MediaItem.date_taken.is_(None), date_order, MediaItem.id.asc()))
+        if request.near_latitude is not None and request.near_longitude is not None and request.near_radius_km:
+            # Radius is an exact Python-side filter in the existing search engine.
+            # Stream matches so filtering happens before counting and pagination.
+            total = 0
+            items = []
+            for row in db.execute(statement.execution_options(yield_per=256)):
+                item = self._candidate_from_row(row)
+                if not self._apply_near_filter([item], request):
+                    continue
+                if offset <= total < offset + limit:
+                    items.append(item)
+                total += 1
+        else:
+            total = int(db.execute(select(func.count(MediaItem.id)).where(and_(*conditions))).scalar() or 0)
+            items = [self._candidate_from_row(row) for row in db.execute(statement.offset(offset).limit(limit))]
+        cards = []
+        for item in items:
+            if query:
+                score, explanation = self._text_score(item, query)
+                cards.append(self._to_card(item, score, explanation))
+            else:
+                cards.append(self._to_card(item))
+        interpreted = self._interpreted_filters(request)
+        interpreted["sort"] = request.sort
+        return SearchResponse(query=query, interpreted_filters=interpreted,
+                              explanation=self._summary(query, cards, interpreted), total_count=total, results=cards)
+
     def _recent_candidates(self, db: Session, request: SearchRequest, limit: int) -> list[CandidateMedia]:
         statement = (
             select(*self._projection_columns(), literal(0.0).label("sql_score"))
@@ -174,23 +329,21 @@ class SearchService:
         return candidates[:limit]
 
     def _search_candidates(self, db: Session, request: SearchRequest, query: str, limit: int) -> list[CandidateMedia]:
-        tokens = self._query_terms(query, include_synonyms=False)
+        term_groups = self._query_token_groups(query, include_synonyms=False)
+        tokens = [term for group in term_groups for term in group]
         phrases = self._query_phrases(query)
         signals = [*tokens, *phrases]
         if not signals:
             return self._recent_candidates(db, request, limit)
 
-        pattern_matches = []
         score_expr = literal(0.0)
         for token in tokens:
-            pattern = f"%{token}%"
-            pattern_matches.append(self._pattern_match(pattern))
-            score_expr = score_expr + self._weighted_pattern_score(pattern)
+            score_expr = score_expr + self._weighted_pattern_score(token)
 
         statement = (
             select(*self._projection_columns(), score_expr.label("sql_score"))
             .where(and_(*self._base_conditions(request)))
-            .where(or_(*pattern_matches))
+            .where(self._query_match(request, term_groups))
             .order_by(score_expr.desc(), func.coalesce(MediaItem.date_taken, MediaItem.indexed_at).desc())
             .limit(limit)
         )
@@ -199,14 +352,13 @@ class SearchService:
         return self._apply_near_filter(candidates, request)
 
     def _search_total_count(self, db: Session, request: SearchRequest, query: str) -> int:
-        tokens = self._query_terms(query, include_synonyms=False)
-        if not tokens:
+        term_groups = self._query_token_groups(query, include_synonyms=False)
+        if not term_groups:
             return 0
-        pattern_matches = [self._pattern_match(f"%{token}%") for token in tokens]
         count_statement = (
             select(func.count(MediaItem.id))
             .where(and_(*self._base_conditions(request)))
-            .where(or_(*pattern_matches))
+            .where(self._query_match(request, term_groups))
         )
         return int(db.execute(count_statement).scalar() or 0)
 
@@ -265,12 +417,44 @@ class SearchService:
             cast(MediaItem.scene_json, Text),
         )
 
-    @classmethod
-    def _pattern_match(cls, pattern: str):
-        return or_(*(field.ilike(pattern) for field in cls._search_fields()))
+    def _query_match(self, request: SearchRequest, term_groups: list[list[str]]):
+        if request._subject_groups is not None:
+            fields = (MediaItem.caption, MediaItem.caption_ai, MediaItem.caption_dense,
+                      MediaItem.ocr_text, MediaItem.transcript, cast(MediaItem.tags, Text),
+                      cast(MediaItem.tags_json, Text), cast(MediaItem.objects_json, Text),
+                      cast(MediaItem.landmarks_json, Text))
+            groups = []
+            for variants in request._subject_groups:
+                pattern = r"(?i)(?<!\w)(?:" + "|".join(re.escape(term) for term in variants) + r")(?!\w)"
+                groups.append(or_(*(field.regexp_match(pattern) for field in fields)))
+            # Prefer the detailed description when available; a stale short
+            # caption must not override a more specific animal-color description.
+            description = func.coalesce(func.nullif(MediaItem.caption_dense, ""),
+                                        func.nullif(MediaItem.caption_ai, ""), MediaItem.caption)
+            for pattern in animal_color_patterns(request._subject_groups):
+                groups.append(description.regexp_match(pattern))
+            for pattern in animal_color_exclusions(request._subject_groups):
+                groups.append(not_(description.regexp_match(pattern)))
+            return and_(*groups) if groups else literal(True)
+        # Require every query term (but any plural/variant expansion of a term).
+        # OR-ing terms made "new zealand" return every photo captioned "new ...".
+        groups = [
+            or_(*(self._pattern_match(variant) for variant in variants))
+            for variants in term_groups
+        ]
+        return and_(*groups) if groups else literal(True)
 
-    @staticmethod
-    def _weighted_pattern_score(pattern: str, *, phrase: bool = False):
+    @classmethod
+    def _term_regex(cls, term: str) -> str:
+        return r"(?i)(?<!\w)" + re.escape(term) + r"(?!\w)"
+
+    @classmethod
+    def _pattern_match(cls, term: str):
+        pattern = cls._term_regex(term)
+        return or_(*(field.regexp_match(pattern) for field in cls._search_fields()))
+
+    @classmethod
+    def _weighted_pattern_score(cls, term: str, *, phrase: bool = False):
         base_weights = (
             (MediaItem.caption_ai, 7.5),
             (MediaItem.caption_dense, 7.0),
@@ -290,9 +474,10 @@ class SearchService:
             (MediaItem.ocr_text, 2.8),
         )
         weight_multiplier = 1.25 if phrase else 1.0
+        pattern = cls._term_regex(term)
         score_expr = literal(0.0)
         for field, weight in base_weights:
-            score_expr = score_expr + case((field.ilike(pattern), weight * weight_multiplier), else_=0.0)
+            score_expr = score_expr + case((field.regexp_match(pattern), weight * weight_multiplier), else_=0.0)
         return score_expr
 
     def _base_conditions(self, request: SearchRequest):
@@ -305,6 +490,8 @@ class SearchService:
             conditions.append(MediaItem.trip_name == request.trip_name)
         if request.country:
             conditions.append(MediaItem.country.ilike(f"%{request.country}%"))
+        if request.countries:
+            conditions.append(func.lower(MediaItem.country).in_([country.lower() for country in request.countries]))
         if request.region:
             conditions.append(MediaItem.region.ilike(f"%{request.region}%"))
         if request.city:
@@ -312,6 +499,24 @@ class SearchService:
         if request.tags:
             for tag in request.tags:
                 conditions.append(cast(MediaItem.tags, Text).ilike(f"%{tag}%"))
+        if request.person_ids:
+            person_ids = [person_id for person_id in request.person_ids if person_id]
+            if person_ids:
+                conditions.append(
+                    MediaItem.id.in_(
+                        select(FaceDetection.media_id).where(
+                            FaceDetection.person_id.in_(person_ids)
+                        )
+                    )
+                )
+        if request.person and request.person.strip():
+            conditions.append(
+                MediaItem.id.in_(
+                    select(FaceDetection.media_id)
+                    .join(Person, FaceDetection.person_id == Person.id)
+                    .where(func.lower(Person.name) == request.person.strip().lower())
+                )
+            )
         if request.date_from:
             conditions.append(MediaItem.date_taken >= datetime.combine(request.date_from, time.min))
         if request.date_to:
@@ -405,25 +610,37 @@ class SearchService:
         return db.scalars(select(MediaSegment).where(MediaSegment.media_id.in_(candidate_ids))).all()
 
     @staticmethod
-    def _query_terms(query: str, *, include_synonyms: bool = True) -> list[str]:
-        raw_terms = TOKEN_PATTERN.findall(query.lower())
-        expanded_terms: list[str] = []
-        for token in raw_terms:
+    def _term_variants(token: str, *, include_synonyms: bool = True) -> list[str]:
+        expansions = {token}
+        if token.endswith("ies") and len(token) > 4:
+            expansions.add(f"{token[:-3]}y")
+        elif token.endswith("es") and len(token) > 3:
+            expansions.add(token[:-2])
+        elif token.endswith("s") and len(token) > 3:
+            expansions.add(token[:-1])
+        if include_synonyms:
+            for root, synonyms in SEMANTIC_SYNONYMS.items():
+                if token == root or token in synonyms or any(form == root or form in synonyms for form in expansions):
+                    expansions.add(root)
+                    expansions.update(synonyms)
+        return sorted(expansions)
+
+    @classmethod
+    def _query_token_groups(cls, query: str, *, include_synonyms: bool = True) -> list[list[str]]:
+        groups: list[list[str]] = []
+        for token in TOKEN_PATTERN.findall(query.lower()):
             if len(token) <= 1 or token in QUERY_STOP_WORDS:
                 continue
-            expansions = {token}
-            if token.endswith("ies") and len(token) > 4:
-                expansions.add(f"{token[:-3]}y")
-            elif token.endswith("es") and len(token) > 3:
-                expansions.add(token[:-2])
-            elif token.endswith("s") and len(token) > 3:
-                expansions.add(token[:-1])
-            if include_synonyms:
-                for root, synonyms in SEMANTIC_SYNONYMS.items():
-                    if token == root or token in synonyms or any(form == root or form in synonyms for form in expansions):
-                        expansions.add(root)
-                        expansions.update(synonyms)
-            expanded_terms.extend(sorted(expansions))
+            groups.append(cls._term_variants(token, include_synonyms=include_synonyms))
+        return groups
+
+    @classmethod
+    def _query_terms(cls, query: str, *, include_synonyms: bool = True) -> list[str]:
+        expanded_terms = [
+            term
+            for group in cls._query_token_groups(query, include_synonyms=include_synonyms)
+            for term in group
+        ]
         return list(dict.fromkeys(expanded_terms))
 
     @staticmethod
@@ -576,6 +793,7 @@ class SearchService:
             "region": request.region,
             "city": request.city,
             "tags": request.tags,
+            "people": request._person_labels or None,
             "date_from": request.date_from.isoformat() if request.date_from else None,
             "date_to": request.date_to.isoformat() if request.date_to else None,
         }

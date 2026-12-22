@@ -106,7 +106,7 @@ func main() {
 func parseFlags() config {
 	var cfg config
 	flag.StringVar(&cfg.root, "root", "/share/CACHEDEV1_DATA/Multimedia/Photo", "local photo root")
-	flag.StringVar(&cfg.apiBase, "api-base-url", "http://192.168.50.118:8000/api", "PhotoHunting API base URL")
+	flag.StringVar(&cfg.apiBase, "api-base-url", "http://192.168.50.115:8000/api", "PhotoHunting API base URL")
 	flag.StringVar(&cfg.sourceID, "source-id", "ts228", "backend source ID")
 	flag.StringVar(&cfg.tokenFile, "token-file", "/share/Multimedia/.photohunting-scanner/token", "scanner token file")
 	flag.StringVar(&cfg.stateFile, "state-file", "/share/Multimedia/.photohunting-scanner/state.json", "checkpoint file")

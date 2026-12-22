@@ -375,9 +375,9 @@ def refresh_materialized_totals(connection: Connection) -> None:
             SELECT
                 :scope_key,
                 COUNT(*),
-                SUM(CASE WHEN media_type = 'image' THEN 1 ELSE 0 END),
-                SUM(CASE WHEN media_type = 'video' THEN 1 ELSE 0 END),
-                SUM(CASE WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN 1 ELSE 0 END),
+                COALESCE(SUM(CASE WHEN media_type = 'image' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN media_type = 'video' THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN 1 ELSE 0 END), 0),
                 COALESCE((
                     SELECT COUNT(*)
                     FROM (

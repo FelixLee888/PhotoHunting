@@ -22,6 +22,8 @@ from app.services.metadata import (
     infer_trip_from_path,
     metadata_to_json_safe,
 )
+from app.services.takeout_metadata import apply_takeout_companion
+from app.services.source_paths import canonical_source_path, resolve_source_path
 from app.services.vector_store import VectorStore
 
 
@@ -62,7 +64,7 @@ class IngestionService:
                 if extension not in IMAGE_EXTENSIONS | VIDEO_EXTENSIONS:
                     continue
                 scanned += 1
-                seen_paths.add(str(file_path))
+                seen_paths.add(canonical_source_path(file_path, self.settings))
                 status = self._upsert_file(db, file_path)
                 if status == "created":
                     created += 1
@@ -73,7 +75,10 @@ class IngestionService:
 
         if seen_paths:
             for item in db.scalars(select(MediaItem).where(MediaItem.deleted_at.is_(None))).all():
-                root_match = any(item.source_path.startswith(str(root)) for root in roots)
+                root_match = any(
+                    item.source_path.startswith(canonical_source_path(root, self.settings))
+                    for root in roots
+                )
                 if root_match and item.source_path not in seen_paths:
                     item.deleted_at = datetime.utcnow()
                     deleted += 1
@@ -95,13 +100,20 @@ class IngestionService:
         *,
         precomputed_checksum: str | None = None,
     ) -> str:
+        if file_path.name.startswith("._"):
+            return "skipped"
         checksum = precomputed_checksum or compute_checksum(file_path)
-        existing_by_path = db.scalar(select(MediaItem).where(MediaItem.source_path == str(file_path)))
+        stored_path = canonical_source_path(file_path, self.settings)
+        existing_by_path = db.scalar(select(MediaItem).where(MediaItem.source_path == stored_path))
         moved_item = None
         if existing_by_path is None:
             checksum_matches = db.scalars(select(MediaItem).where(MediaItem.checksum == checksum)).all()
             moved_item = next(
-                (candidate for candidate in checksum_matches if not Path(candidate.source_path).is_file()),
+                (
+                    candidate
+                    for candidate in checksum_matches
+                    if not resolve_source_path(candidate.source_path, self.settings).is_file()
+                ),
                 None,
             )
 
@@ -110,9 +122,13 @@ class IngestionService:
             if file_path.suffix.lower() in IMAGE_EXTENSIONS
             else extract_video_metadata(file_path)
         )
+        metadata = apply_takeout_companion(file_path, metadata, checksum)
         media_type = metadata.get("media_type", "image")
         base_caption, base_tags, base_objects = caption_and_tags_from_path(file_path, media_type)
         location = reverse_geocode_coordinates(metadata.get("latitude"), metadata.get("longitude")) or {}
+        visual_location = metadata.get("visual_geolocation")
+        if isinstance(visual_location, dict) and visual_location.get("confidence") == "high":
+            location.update({key: visual_location.get(key) for key in ("country", "region", "city", "place")})
         trip_info = infer_trip_from_path(file_path)
         stat = file_path.stat()
 
@@ -125,7 +141,7 @@ class IngestionService:
         if item is None:
             item = MediaItem(
                 checksum=checksum,
-                source_path=str(file_path),
+                source_path=stored_path,
                 filename=file_path.name,
                 media_type=media_type,
             )
@@ -143,7 +159,7 @@ class IngestionService:
         preserve_ai_content = bool(item.id and not checksum_changed and has_existing_ai_payload)
 
         item.checksum = checksum
-        item.source_path = str(file_path)
+        item.source_path = stored_path
         item.filename = file_path.name
         item.media_type = media_type
         item.file_size = stat.st_size
@@ -165,7 +181,7 @@ class IngestionService:
         item.region = location.get("region")
         item.city = location.get("city")
         item.place = location.get("place")
-        item.landmark = None
+        item.landmark = visual_location.get("place") if isinstance(visual_location, dict) else None
         item.trip_name = trip_info.get("trip_name")
 
         metadata_json = dict(existing_metadata_json)
@@ -237,7 +253,8 @@ class IngestionService:
         item.metadata_json = metadata_json
         item.embedding = self.embedder.embed_document(build_embedding_source(item))
         item.last_seen_at = datetime.utcnow()
-        item.deleted_at = None
+        if not (metadata_json.get("photohunting_user") or {}).get("trashed_at"):
+            item.deleted_at = None
 
         db.flush()
         item.segments.clear()

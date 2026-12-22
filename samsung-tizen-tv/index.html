@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta
+        name="viewport"
+        content="width=1920, user-scalable=no"
+    />
+    <meta
+        name="description"
+        content="Photo Hunting TV mode for Samsung Tizen TVs"
+    />
+    <title>Photo Hunting TV</title>
+    <link rel="stylesheet" type="text/css" href="css/style.css" />
+    <script src="js/main.js" defer></script>
+</head>
+<body>
+    <main class="tv-shell">
+        <div class="tv-backdrop" aria-hidden="true">
+            <img id="backdropImage" alt="" class="tv-backdrop-image" />
+            <div class="tv-backdrop-gradient"></div>
+        </div>
+
+        <header class="tv-topbar">
+            <div class="tv-brand">
+                <img src="photo_hunting_logo.png" alt="Photo Hunting" class="tv-brand-logo" />
+                <div class="tv-brand-copy">
+                    <p class="tv-eyebrow">Photo Hunting</p>
+                    <h1>TV Mode</h1>
+                </div>
+            </div>
+            <div class="tv-top-meta">
+                <span id="connectionLabel">Connecting to library…</span>
+                <span>Use arrows, OK and Back</span>
+            </div>
+        </header>
+
+        <section id="homeView" class="tv-home">
+            <section class="tv-hero-card">
+                <div class="tv-hero-copy">
+                    <p class="tv-eyebrow">Lean-back slideshow</p>
+                    <h2 id="heroTitle">Loading your memories…</h2>
+                    <p id="heroSubtitle">Preparing recent trips and photos.</p>
+                </div>
+                <div class="tv-hero-actions" id="heroActions"></div>
+            </section>
+
+            <p id="homeError" class="tv-error hidden" role="alert"></p>
+
+            <section class="tv-row-section">
+                <div class="tv-row-header">
+                    <div>
+                        <p class="tv-eyebrow">Trips</p>
+                        <h3>Recent trips</h3>
+                    </div>
+                    <p id="tripCountLabel">Loading…</p>
+                </div>
+                <div id="tripRow" class="tv-card-row"></div>
+            </section>
+
+            <section class="tv-row-section">
+                <div class="tv-row-header">
+                    <div>
+                        <p class="tv-eyebrow">Timeline</p>
+                        <h3>Recently added</h3>
+                    </div>
+                    <p id="photoCountLabel">Loading…</p>
+                </div>
+                <div id="photoRow" class="tv-photo-grid"></div>
+            </section>
+        </section>
+
+        <section id="viewer" class="tv-viewer hidden">
+            <button id="viewerClose" class="tv-viewer-close" type="button" data-action="viewer-close">
+                Back to TV home
+            </button>
+
+            <div id="viewerLoadingState" class="tv-loading-state hidden">
+                <p class="tv-eyebrow">Loading playlist</p>
+                <h2>Preparing your slideshow…</h2>
+            </div>
+
+            <p id="viewerError" class="tv-error hidden" role="alert"></p>
+
+            <div id="viewerStage" class="tv-viewer-stage hidden">
+                <img id="viewerImage" alt="" class="tv-viewer-image" />
+            </div>
+
+            <div id="viewerOverlay" class="tv-viewer-overlay hidden">
+                <div>
+                    <p id="viewerEyebrow" class="tv-eyebrow">Playlist</p>
+                    <h2 id="viewerTitle">Loading…</h2>
+                    <p id="viewerSubtitle">Please wait</p>
+                </div>
+                <div class="tv-viewer-status">
+                    <span id="viewerPosition">0 / 0</span>
+                    <button id="viewerTogglePlay" class="tv-auto-play-button" type="button" data-action="viewer-toggle-play">
+                        Pause
+                    </button>
+                </div>
+            </div>
+
+            <div id="viewerControls" class="tv-viewer-controls hidden">
+                <button class="tv-nav-button" type="button" data-action="viewer-prev">Previous</button>
+                <button class="tv-nav-button" type="button" data-action="viewer-next">Next</button>
+            </div>
+        </section>
+    </main>
+</body>
+</html>

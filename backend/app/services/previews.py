@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 from pathlib import Path
+from io import BytesIO
+import shutil
+import subprocess
+import time
 from threading import BoundedSemaphore, Lock
 
 from PIL import Image, ImageOps
 
 from app.core.config import Settings
 from app.models import MediaItem
+from app.services.source_paths import resolve_source_path
 
 try:
     from pillow_heif import register_heif_opener
@@ -19,6 +24,10 @@ try:
     import pyheif
 except Exception:
     pyheif = None
+
+_VIDEO_DECODE_LIMIT = BoundedSemaphore(1)
+_VIDEO_FAILURES: dict[tuple, float] = {}
+_VIDEO_FAILURE_GUARD = Lock()
 
 _PREVIEW_LOCK_STRIPES = tuple(Lock() for _ in range(64))
 _preview_limit_guard = Lock()
@@ -36,7 +45,7 @@ def preview_url_for_media(
 ) -> str | None:
     if thumbnail_url:
         return thumbnail_url
-    if media_type == "image" and analysis_status == "completed":
+    if media_type in {"image", "video"}:
         if variant == "tv":
             return f"/api/media/{media_id}/preview/tv"
         return f"/api/media/{media_id}/preview"
@@ -44,10 +53,10 @@ def preview_url_for_media(
 
 
 def ensure_preview(item: MediaItem, settings: Settings, *, variant: str = "default") -> Path | None:
-    if item.media_type != "image" or item.analysis_status != "completed":
+    if item.media_type not in {"image", "video"}:
         return None
 
-    source_path = Path(item.source_path)
+    source_path = resolve_source_path(item.source_path, settings)
     if not source_path.exists():
         return None
 
@@ -65,14 +74,15 @@ def ensure_preview(item: MediaItem, settings: Settings, *, variant: str = "defau
             return preview_path
 
         with _preview_generation_semaphore(settings):
-            image = _load_image(source_path)
+            max_dimension, jpeg_quality = _preview_settings(settings, variant)
+            image = (_load_video_frame(source_path, max_dimension, getattr(item, "duration", None))
+                     if item.media_type == "video" else _load_image(source_path))
             if image is None:
                 return None
 
             temp_path = cache_dir / f".{preview_path.name}.tmp"
             try:
                 image = ImageOps.exif_transpose(image)
-                max_dimension, jpeg_quality = _preview_settings(settings, variant)
                 image.thumbnail((max_dimension, max_dimension))
                 if image.mode in {"RGBA", "LA"}:
                     background = Image.new("RGB", image.size, (255, 255, 255))
@@ -112,6 +122,49 @@ def _preview_settings(settings: Settings, variant: str) -> tuple[int, int]:
     if variant == "tv":
         return settings.tv_preview_max_dimension, settings.tv_preview_jpeg_quality
     return settings.preview_max_dimension, settings.preview_jpeg_quality
+
+
+def _ffmpeg_executable() -> str | None:
+    executable = shutil.which("ffmpeg")
+    if executable:
+        return executable
+    try:
+        from imageio_ffmpeg import get_ffmpeg_exe
+        return get_ffmpeg_exe()
+    except (ImportError, RuntimeError):
+        return None
+
+
+def _load_video_frame(path: Path, max_dimension: int, duration: float | None) -> Image.Image | None:
+    executable = _ffmpeg_executable()
+    if not executable:
+        return None
+    stat = path.stat()
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    with _VIDEO_FAILURE_GUARD:
+        if _VIDEO_FAILURES.get(key, 0) > time.monotonic():
+            return None
+    # One CPU decoder at a time, independently of Florence/MLX image analysis.
+    with _VIDEO_DECODE_LIMIT:
+        seek = min(1.0, max(0.0, duration * .1)) if duration else 1.0
+        for timestamp in dict.fromkeys((seek, 0.0)):
+            command = [executable, "-nostdin", "-v", "error", "-threads", "1",
+                       "-protocol_whitelist", "file,pipe", "-ss", str(timestamp), "-i", str(path),
+                       "-map", "0:v:0", "-an", "-sn", "-dn", "-frames:v", "1",
+                       "-vf", f"scale='min({max_dimension},iw)':'min({max_dimension},ih)':force_original_aspect_ratio=decrease",
+                       "-threads", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "pipe:1"]
+            try:
+                result = subprocess.run(command, capture_output=True, timeout=12, check=False)
+                if result.returncode == 0 and result.stdout:
+                    with Image.open(BytesIO(result.stdout)) as frame:
+                        return frame.copy()
+            except (OSError, subprocess.TimeoutExpired, ValueError):
+                continue
+        with _VIDEO_FAILURE_GUARD:
+            if len(_VIDEO_FAILURES) >= 256:
+                _VIDEO_FAILURES.pop(next(iter(_VIDEO_FAILURES)))
+            _VIDEO_FAILURES[key] = time.monotonic() + 300
+    return None
 
 
 def _load_image(path: Path) -> Image.Image | None:

@@ -43,6 +43,8 @@ class WordCloudEntry(BaseModel):
 
 
 class MediaCard(BaseModel):
+    width: int | None = None
+    height: int | None = None
     id: str
     filename: str
     source_path: str

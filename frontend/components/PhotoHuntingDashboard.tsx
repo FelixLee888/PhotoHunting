@@ -217,6 +217,10 @@ function MapThemeIcon({ mode }: { mode: "day" | "night" }) {
 }
 
 export function PhotoHuntingDashboard() {
+  useEffect(() => {
+    const view = new URLSearchParams(window.location.search).get("view");
+    if (view === "map" || view === "word-cloud") setActivePane(view);
+  }, []);
   const [query, setQuery] = useState("");
   const [mediaType, setMediaType] = useState("");
   const [aiCompletedOnly, setAiCompletedOnly] = useState(true);

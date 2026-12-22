@@ -2217,8 +2217,44 @@ textarea {
   }
 
   .globeTourPhotos {
-    display: none;
+    display: grid;
+    height: clamp(120px, 24dvh, 210px);
+    gap: 6px;
+    margin: 8px 0 0;
   }
+  .globeTourCard {
+    width: min(270px, calc(100% - 24px));
+    max-height: calc(100% - 160px);
+    overflow-y: auto;
+    background: rgba(2, 13, 15, .72);
+  }
+  .globeTourCard h4 { font-size: 1.35rem; margin-top: 8px; }
+  .globeTourCard > p { font-size: .75rem; margin-bottom: 6px; }
+  .globeTourExploreButton, .globeTourBackButton {
+    width: 36px; height: 36px; flex-basis: 36px;
+  }
+  .globeTourPhotoSlot:only-child {
+    max-width: 100%; height: 100%; max-height: none;
+  }
+  .globeTourPhotos img { border-radius: 8px; animation: none; filter: none; }
+  .globePhotoDate { font-size: 9px; }
+  .globeTourCard.galleryOpen {
+    inset: 68px 12px 100px;
+    width: auto; max-height: none; padding: 12px;
+    background: rgba(2, 13, 15, .94);
+  }
+  .globeCityGallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: clamp(100px, 22dvh, 180px);
+    gap: 7px; margin-top: 10px; padding: 0 0 12px;
+  }
+  .globeCityGalleryItem { border-radius: 8px; }
+  .globeControls {
+    left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom));
+    flex-wrap: wrap; justify-content: center; border-radius: 20px;
+  }
+  .globeControls button { min-height: 36px; padding-inline: 8px; }
+  .globeLegend { display: none; }
 }
 
 .resultGrid {

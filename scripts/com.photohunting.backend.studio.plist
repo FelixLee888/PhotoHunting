@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.photohunting.backend.studio</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/felixlee/workspace/PhotoHunting/backend/.venv/bin/python</string>
+        <string>-m</string>
+        <string>uvicorn</string>
+        <string>app.main:app</string>
+        <string>--host</string>
+        <string>0.0.0.0</string>
+        <string>--port</string>
+        <string>8000</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/felixlee/workspace/PhotoHunting/backend</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>DATABASE_URL</key>
+        <string>sqlite:////Users/felixlee/workspace/PhotoHunting/data/photohunting.db</string>
+        <key>SOURCE_PATH_MAPPINGS</key>
+        <string>{"/share/Public":"/Volumes/Public","/share/TS228_Multimedia":"/Volumes/Multimedia"}</string>
+        <key>MEDIA_ROOTS</key>
+        <string>["/Volumes/Public/Photo","/Volumes/Multimedia/Photo"]</string>
+        <key>INGEST_AGENT_SOURCES</key>
+        <string>{"ts228":"/Volumes/Multimedia/Photo"}</string>
+        <key>STATIC_FRONTEND_DIR</key>
+        <string>/Users/felixlee/workspace/PhotoHunting/frontend/out</string>
+        <key>PREVIEW_CACHE_DIR</key>
+        <string>/Users/felixlee/workspace/PhotoHunting/data/previews</string>
+        <key>SUMMARY_PREWARM_ENABLED</key>
+        <string>false</string>
+        <key>SQLITE_OPTIMIZE_INTERVAL_SECONDS</key>
+        <string>0</string>
+        <key>SEED_DEMO_DATA</key>
+        <string>false</string>
+        <key>DLNA_ENABLED</key>
+        <string>false</string>
+        <key>GEMINI_ANALYSIS_ENABLED</key>
+        <string>true</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+    <key>StandardOutPath</key>
+    <string>/Users/felixlee/workspace/PhotoHunting/logs/backend-studio.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/felixlee/workspace/PhotoHunting/logs/backend-studio.log</string>
+</dict>
+</plist>

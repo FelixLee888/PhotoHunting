@@ -4,12 +4,18 @@ import re
 from collections import Counter
 from datetime import date, datetime, time
 from pathlib import Path
+from uuid import uuid4
+from typing import Literal
+import io
+import zipfile
+from pydantic import BaseModel, Field
 from time import monotonic
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
-from sqlalchemy import Integer, Text, and_, case, cast, func, or_, select
+from fastapi.responses import FileResponse, StreamingResponse
+from sqlalchemy import Integer, Text, and_, case, cast, func, or_, select, text
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import settings_dependency
 from app.core.config import Settings
@@ -18,6 +24,7 @@ from app.models import MediaItem
 from app.schemas.common import LibraryYear, MediaCard, MediaDetail, SegmentSummary, TimelineMonth, TripSummary, WordCloudEntry, YearMediaGroup
 from app.services.metadata import infer_trip_from_path
 from app.services.previews import ensure_preview, preview_url_for_media
+from app.services.source_paths import resolve_source_path
 from app.services.summary_store import list_materialized_months, list_materialized_trips, list_materialized_years
 
 router = APIRouter(prefix="/media", tags=["media"])
@@ -362,6 +369,8 @@ def _media_card_from_row(row, *, compact: bool = False) -> MediaCard:
     return MediaCard(
         id=_row_value(row, "id"),
         filename=_row_value(row, "filename"),
+        width=_row_value(row, "width"),
+        height=_row_value(row, "height"),
         source_path=_row_value(row, "source_path"),
         media_type=_row_value(row, "media_type"),
         caption=_compact_caption(_row_value(row, "caption")) if compact else (_row_value(row, "caption") or ""),
@@ -407,6 +416,8 @@ def _supports_materialized_summary(
 
 def _media_card_select():
     return select(
+        MediaItem.width,
+        MediaItem.height,
         MediaItem.id,
         MediaItem.filename,
         MediaItem.source_path,
@@ -811,6 +822,7 @@ def list_media_year_groups(
 @router.get("/trips", response_model=list[TripSummary])
 def list_media_trips(
     limit: int = Query(default=240, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     media_type: str | None = None,
     analysis_status: str | None = None,
     country: str | None = None,
@@ -821,8 +833,8 @@ def list_media_trips(
     date_to: date | None = None,
     db: Session = Depends(get_db),
 ):
+    # Cache the complete normalized list; slice only after merging and sorting.
     cache_key = (
-        limit,
         media_type,
         analysis_status,
         country,
@@ -835,7 +847,7 @@ def list_media_trips(
     now = monotonic()
     cached_entry = _trips_cache.get(cache_key)
     if cached_entry and now - cached_entry[0] < TRIPS_CACHE_TTL_SECONDS:
-        return cached_entry[1][:limit]
+        return cached_entry[1][offset:offset + limit]
 
     if _supports_materialized_summary(
         country=country,
@@ -847,7 +859,7 @@ def list_media_trips(
             db,
             media_type=media_type,
             analysis_status=analysis_status,
-            limit=max(limit * 6, 500),
+            limit=max(1, int(db.execute(text("SELECT count(*) FROM media_summary_trips")).scalar() or 0)),
             offset=0,
         )
         if trip_rows:
@@ -871,7 +883,7 @@ def list_media_trips(
             )
             _prune_timed_cache(_trips_cache, TRIPS_CACHE_TTL_SECONDS)
             _trips_cache[cache_key] = (now, summaries)
-            return summaries[:limit]
+            return summaries[offset:offset + limit]
 
     base_conditions = _build_media_conditions(
         media_type=media_type,
@@ -884,7 +896,7 @@ def list_media_trips(
         date_to=date_to,
     )
     summary_rows = db.execute(
-        _trip_summary_cover_rows(base_conditions, limit=limit)
+        _trip_summary_cover_rows(base_conditions, limit=max(1, int(db.execute(select(func.count(MediaItem.id)).where(and_(*base_conditions))).scalar() or 0)))
     ).all()
 
     if not summary_rows:
@@ -903,7 +915,7 @@ def list_media_trips(
     ])
     _prune_timed_cache(_trips_cache, TRIPS_CACHE_TTL_SECONDS)
     _trips_cache[cache_key] = (now, summaries)
-    return summaries[:limit]
+    return summaries[offset:offset + limit]
 
 
 @router.get("/word-cloud", response_model=list[WordCloudEntry])
@@ -982,10 +994,150 @@ def list_media_word_cloud(
     return words
 
 
+class PhotoBatch(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+    action: Literal["trash", "restore"]
+
+
+class AlbumAddition(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+    name: str = Field(min_length=1, max_length=160)
+
+
+class DownloadSelection(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+
+
+def _selected_items(db, ids, *, include_trashed=False):
+    items = list(db.scalars(select(MediaItem).where(MediaItem.id.in_(set(ids)))))
+    if len(items) != len(set(ids)):
+        raise HTTPException(404, "Some selected photos no longer exist. Nothing was changed.")
+    from app.services.photo_actions import user_trashed
+    if any(item.deleted_at and not (include_trashed and user_trashed(item)) for item in items):
+        raise HTTPException(409, "Some selected photos are unavailable. Refresh this view.")
+    return items
+
+
+@router.post("/operations/batch")
+def photo_batch(body: PhotoBatch, db: Session = Depends(get_db)):
+    from app.services.photo_actions import set_user_trash
+    from app.services.summary_store import refresh_media_items_summaries, refresh_materialized_totals, invalidate_runtime_caches
+    from app.api.deps import get_map_service
+    items = _selected_items(db, body.ids, include_trashed=True)
+    for item in items:
+        set_user_trash(item, body.action == "trash")
+    db.flush()
+    refresh_media_items_summaries(db, {item.id: item.analysis_status for item in items})
+    refresh_materialized_totals(db.connection())
+    db.commit()
+    invalidate_runtime_caches()
+    get_map_service().invalidate_cache(persisted=True)
+    return {"ids": [item.id for item in items], "action": body.action}
+
+
+@router.get("/operations/trash", response_model=list[MediaCard])
+def photo_trash(limit: int = Query(72, ge=1, le=200), offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
+    condition = and_(MediaItem.deleted_at.is_not(None), MediaItem.metadata_json["photohunting_user"]["trashed_at"].as_string().is_not(None))
+    rows = db.execute(_media_card_select().where(condition).order_by(MediaItem.deleted_at.desc(), MediaItem.id).limit(limit).offset(offset)).all()
+    return [_media_card_from_row(row) for row in rows]
+
+
+@router.get("/operations/albums")
+def user_albums(db: Session = Depends(get_db)):
+    from app.services.photo_actions import collection_metadata, collections, collection_members
+    collection_metadata.create_all(db.get_bind())
+    rows = db.execute(select(collections.c.id, collections.c.name, func.count(MediaItem.id).label('count'))
+        .select_from(collections.outerjoin(collection_members, collections.c.id == collection_members.c.collection_id)
+        .outerjoin(MediaItem, and_(MediaItem.id == collection_members.c.media_id, MediaItem.deleted_at.is_(None))))
+        .group_by(collections.c.id, collections.c.name).order_by(collections.c.name)).mappings()
+    return [dict(row) for row in rows]
+
+
+@router.post("/operations/albums")
+def add_to_user_album(body: AlbumAddition, db: Session = Depends(get_db)):
+    from app.services.photo_actions import collection_metadata, collections, collection_members
+    items = _selected_items(db, body.ids)
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(422, "Choose an album name.")
+    collection_metadata.create_all(db.get_bind())
+    album_id = db.scalar(select(collections.c.id).where(collections.c.name == name))
+    if not album_id:
+        album_id = uuid4().hex
+        try:
+            with db.begin_nested():
+                db.execute(collections.insert().values(id=album_id, name=name))
+        except IntegrityError:
+            album_id = db.scalar(select(collections.c.id).where(collections.c.name == name))
+            if not album_id:
+                raise
+    existing = set(db.scalars(select(collection_members.c.media_id).where(collection_members.c.collection_id == album_id)))
+    for item in items:
+        if item.id not in existing:
+            try:
+                with db.begin_nested():
+                    db.execute(collection_members.insert().values(collection_id=album_id, media_id=item.id))
+            except IntegrityError:
+                if not db.scalar(select(collection_members.c.media_id).where(collection_members.c.collection_id == album_id, collection_members.c.media_id == item.id)):
+                    raise
+    db.commit()
+    return {"id": album_id, "name": name}
+
+
+@router.get("/operations/albums/{album_id}", response_model=list[MediaCard])
+def user_album_photos(album_id: str, limit: int = Query(72, ge=1, le=200), offset: int = Query(0, ge=0), db: Session = Depends(get_db)):
+    from app.services.photo_actions import collection_metadata, collection_members
+    collection_metadata.create_all(db.get_bind())
+    ids = select(collection_members.c.media_id).where(collection_members.c.collection_id == album_id)
+    rows = db.execute(_media_card_select().where(MediaItem.id.in_(ids), MediaItem.deleted_at.is_(None))
+        .order_by(MediaItem.date_taken.desc(), MediaItem.id).limit(limit).offset(offset)).all()
+    return [_media_card_from_row(row) for row in rows]
+
+
+@router.get("/operations/download")
+def download_selection_link(ids: str, db: Session = Depends(get_db), settings: Settings = Depends(settings_dependency)):
+    values = list(dict.fromkeys(ids.split(",")))
+    if not values or len(values) > 200 or any(not re.fullmatch(r"[a-f0-9]{32}", value) for value in values):
+        raise HTTPException(422, "Select between 1 and 200 photos.")
+    return download_selection(DownloadSelection(ids=values), db, settings)
+
+
+@router.post("/operations/download")
+def download_selection(body: DownloadSelection, db: Session = Depends(get_db), settings: Settings = Depends(settings_dependency)):
+    items = _selected_items(db, body.ids, include_trashed=True)
+    sources = [(resolve_source_path(item.source_path, settings), item.filename) for item in items]
+    if any(not path.is_file() for path, _ in sources):
+        raise HTTPException(409, "Some originals are offline. Reconnect the photo drive and retry.")
+    class ZipSink(io.RawIOBase):
+        def __init__(self): self.position = 0; self.buffer = bytearray()
+        def writable(self): return True
+        def seekable(self): return False
+        def tell(self): return self.position
+        def write(self, value): self.buffer.extend(value); self.position += len(value); return len(value)
+        def drain(self): value = bytes(self.buffer); self.buffer.clear(); return value
+    def chunks():
+        sink = ZipSink()
+        with zipfile.ZipFile(sink, "w", compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
+            used = set()
+            for path, filename in sources:
+                name = Path(filename).name
+                stem, suffix = Path(name).stem, Path(name).suffix
+                n = 2
+                while name in used:
+                    name = f"{stem} ({n}){suffix}"; n += 1
+                used.add(name)
+                with path.open("rb") as source, archive.open(name, "w", force_zip64=True) as output:
+                    while block := source.read(1024 * 1024):
+                        output.write(block)
+                        yield sink.drain()
+        yield sink.drain()
+    return StreamingResponse(chunks(), media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="PhotoHunting-selection.zip"', "Cache-Control": "no-store"})
+
+
 @router.get("/{media_id}", response_model=MediaDetail)
 def get_media(media_id: str, db: Session = Depends(get_db)):
     item = db.get(MediaItem, media_id)
-    if not item or item.deleted_at is not None:
+    if not item or (item.deleted_at is not None and not (item.metadata_json or {}).get("photohunting_user", {}).get("trashed_at")):
         raise HTTPException(status_code=404, detail="Media item not found.")
     return MediaDetail(
         id=item.id,
@@ -1044,7 +1196,7 @@ def preview_media(
     settings: Settings = Depends(settings_dependency),
 ):
     item = db.get(MediaItem, media_id)
-    if not item or item.deleted_at is not None:
+    if not item or (item.deleted_at is not None and not (item.metadata_json or {}).get("photohunting_user", {}).get("trashed_at")):
         raise HTTPException(status_code=404, detail="Media item not found.")
     preview_path = ensure_preview(item, settings)
     if not preview_path:
@@ -1063,7 +1215,7 @@ def preview_media_tv(
     settings: Settings = Depends(settings_dependency),
 ):
     item = db.get(MediaItem, media_id)
-    if not item or item.deleted_at is not None:
+    if not item or (item.deleted_at is not None and not (item.metadata_json or {}).get("photohunting_user", {}).get("trashed_at")):
         raise HTTPException(status_code=404, detail="Media item not found.")
     preview_path = ensure_preview(item, settings, variant="tv")
     if not preview_path:
@@ -1076,11 +1228,15 @@ def preview_media_tv(
 
 
 @router.get("/{media_id}/stream")
-def stream_media(media_id: str, db: Session = Depends(get_db)):
+def stream_media(
+    media_id: str,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(settings_dependency),
+):
     item = db.get(MediaItem, media_id)
-    if not item or item.deleted_at is not None:
+    if not item or (item.deleted_at is not None and not (item.metadata_json or {}).get("photohunting_user", {}).get("trashed_at")):
         raise HTTPException(status_code=404, detail="Media item not found.")
-    media_path = Path(item.source_path)
+    media_path = resolve_source_path(item.source_path, settings)
     if not media_path.exists():
         raise HTTPException(status_code=404, detail="Indexed source file is not available on disk.")
     return FileResponse(media_path)

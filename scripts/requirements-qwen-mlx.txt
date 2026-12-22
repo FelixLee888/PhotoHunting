@@ -1,0 +1,11 @@
+mlx-vlm>=0.8.6
+httpx>=0.28.0
+Pillow>=10.4.0
+pillow-heif>=1.1.0
+# oQ4e-mtp loads its tokenizer and processor via trust_remote_code;
+# tokenization_qwen4.py imports tiktoken (available tokens) and xgrammar.
+tiktoken>=0.14.0
+xgrammar>=0.2.9
+# Local face detection/recognition (SCRFD + ArcFace buffalo_l, CPU only).
+insightface>=0.7.3,<0.8
+onnxruntime>=1.20.0

@@ -14,3 +14,12 @@ try {
 } catch {
   // Text export is optional.
 }
+
+await mkdir(join(outDir, "explore"), { recursive: true });
+await copyFile(join(outDir, "explore.html"), join(outDir, "explore", "index.html"));
+
+await mkdir(join(outDir, "map"), { recursive: true });
+await copyFile(join(outDir, "map.html"), join(outDir, "map", "index.html"));
+
+await mkdir(join(outDir, "advanced"), { recursive: true });
+await copyFile(join(outDir, "advanced.html"), join(outDir, "advanced", "index.html"));

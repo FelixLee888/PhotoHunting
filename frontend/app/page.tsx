@@ -1,6 +1,4 @@
-import { PhotoHuntingDashboard } from "../components/PhotoHuntingDashboard";
+import { PhotosLibrary } from "../components/PhotosLibrary";
+import "./photos.css";
 
-export default function HomePage() {
-  return <PhotoHuntingDashboard />;
-}
-
+export default function HomePage() { return <PhotosLibrary />; }

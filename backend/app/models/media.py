@@ -76,6 +76,7 @@ class MediaItem(Base):
     analysis_version: Mapped[str | None] = mapped_column(String(80), nullable=True)
     analysis_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     analysis_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
+    faces_processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
     caption_ai: Mapped[str | None] = mapped_column(Text, nullable=True)
     caption_dense: Mapped[str | None] = mapped_column(Text, nullable=True)
     tags_json: Mapped[list[str]] = mapped_column(JSON, default=list)
@@ -107,3 +108,37 @@ class MediaSegment(Base):
     thumbnail_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
 
     media_item: Mapped["MediaItem"] = relationship(back_populates="segments")
+
+
+class Person(Base):
+    """A locally clustered human face identity. Names are only assigned by the user."""
+
+    __tablename__ = "people"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid4().hex)
+    name: Mapped[str | None] = mapped_column(String(160), nullable=True, index=True)
+    # Mean of the normalized member embeddings (not re-normalized, so it can be
+    # updated exactly when a face is added or replaced).
+    centroid: Mapped[list[float]] = mapped_column(JSON, default=list)
+    face_count: Mapped[int] = mapped_column(Integer, default=0)
+    media_count: Mapped[int] = mapped_column(Integer, default=0)
+    cover_media_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    cover_bbox: Mapped[list[float]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=datetime.utcnow)
+    named_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=False), nullable=True)
+
+
+class FaceDetection(Base):
+    __tablename__ = "face_detections"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid4().hex)
+    media_id: Mapped[str] = mapped_column(ForeignKey("media_items.id", ondelete="CASCADE"), index=True)
+    person_id: Mapped[str | None] = mapped_column(
+        ForeignKey("people.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    # [x, y, width, height] normalized to the image dimensions (0..1).
+    bbox: Mapped[list[float]] = mapped_column(JSON, default=list)
+    det_score: Mapped[float] = mapped_column(Float, default=0.0)
+    embedding: Mapped[list[float]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=False), default=datetime.utcnow)

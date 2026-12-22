@@ -20,6 +20,8 @@ export type MediaCard = {
   id: string;
   filename: string;
   source_path: string;
+  width?: number | null;
+  height?: number | null;
   media_type: "image" | "video" | string;
   caption: string;
   tags: string[];
@@ -59,8 +61,18 @@ export type MediaDetail = MediaCard & {
   segments: SegmentSummary[];
 };
 
+export type SearchContext = {
+  subject_query: string;
+  location?: string | null;
+  media_type?: "image" | "video" | null;
+  date_from?: string | null;
+  date_to?: string | null;
+};
+
 export type SearchRequest = {
+  search_context?: SearchContext | null;
   query: string;
+  sort?: "relevance" | "newest" | "oldest";
   media_type?: string | null;
   analysis_status?: string | null;
   trip_name?: string | null;
@@ -74,11 +86,35 @@ export type SearchRequest = {
   near_latitude?: number | null;
   near_longitude?: number | null;
   near_radius_km?: number | null;
+  person_ids?: string[];
+  person?: string | null;
   offset?: number;
   limit?: number;
 };
 
+export type PersonSummary = {
+  id: string;
+  name: string | null;
+  named: boolean;
+  face_count: number;
+  media_count: number;
+  cover_media_id?: string | null;
+  cover_bbox: number[];
+  created_at?: string | null;
+  updated_at?: string | null;
+  named_at?: string | null;
+};
+
+export type PeopleListResponse = {
+  people: PersonSummary[];
+  total: number;
+  named_total: number;
+  unnamed_total: number;
+};
+
 export type SearchResponse = {
+  search_context?: SearchContext | null;
+  interpretation?: string | null;
   query: string;
   interpreted_filters: Record<string, string | string[] | null>;
   explanation: string;

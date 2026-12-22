@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns:tizen="http://tizen.org/ns/widgets" xmlns="http://www.w3.org/ns/widgets" id="http://felixlee/PhotoHuntingTV" version="1.0.0" viewmodes="maximized">
+    <access origin="http://192.168.50.115" subdomains="true"></access>
+    <access origin="http://felix-ts-230" subdomains="true"></access>
+    <access origin="http://Felix-TS-230" subdomains="true"></access>
+    <access origin="http://localhost" subdomains="true"></access>
+    <tizen:application id="Q60TVapp01.PhotoHunting" package="Q60TVapp01" required_version="2.3"/>
+    <content src="index.html"/>
+    <feature name="http://tizen.org/feature/screen.size.all"/>
+    <icon src="photo_hunting_logo.png"/>
+    <name>Photo Hunting TV</name>
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <tizen:profile name="tv-samsung"/>
+    <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable" encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from functools import lru_cache
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time as wall_time
 
 from sqlalchemy import Text, and_, case, cast, func, or_, select
 from sqlalchemy.orm import Session
@@ -89,13 +89,15 @@ class MapService:
         self._legacy_fill_cache_path: Path | None = None
         if settings.database_url.startswith("sqlite:///"):
             database_path = Path(settings.database_url.removeprefix("sqlite:///"))
-            self._persisted_fill_cache_path = database_path.with_name("map-fill-cache-completed-v14.json")
-            # Country normalization changed in v14, so older responses must not
-            # be migrated or they would retain stale country labels.
+            self._persisted_fill_cache_path = database_path.with_name("map-fill-cache-all-status-v15.json")
+            # v15 includes geotagged media regardless of AI analysis status.
+            # Completed-only snapshots would silently omit pending trip photos.
             self._legacy_fill_cache_path = None
 
-    def invalidate_cache(self) -> None:
+    def invalidate_cache(self, *, persisted: bool = False) -> None:
         self._response_cache.clear()
+        if persisted and self._persisted_fill_cache_path is not None:
+            self._persisted_fill_cache_path.unlink(missing_ok=True)
 
     def _cache_ttl_seconds(self, *, visual_mode: str, zoom: int) -> int:
         if visual_mode == "fills":
@@ -194,7 +196,7 @@ class MapService:
             and zoom <= MapService.COUNTRY_FILL_MAX_ZOOM
             and bbox is None
             and media_type is None
-            and analysis_status == "completed"
+            and analysis_status is None
             and trip_name is None
             and country is None
             and region is None
@@ -215,6 +217,10 @@ class MapService:
         if not cache_path.exists():
             return None
         try:
+            # Persisted snapshots also expire; otherwise newly repaired/imported
+            # locations can remain absent across every backend restart.
+            if wall_time() - cache_path.stat().st_mtime >= self._fill_cache_ttl_seconds:
+                return None
             response = MapResponse.model_validate_json(cache_path.read_text())
             response.overlays = [
                 overlay
@@ -295,10 +301,7 @@ class MapService:
             persisted_response = self._load_persisted_fill_cache()
             if persisted_response is not None:
                 if any(overlay.kind == "city" and not overlay.photos for overlay in persisted_response.overlays):
-                    repair_conditions = [
-                        MediaItem.deleted_at.is_(None),
-                        MediaItem.analysis_status == "completed",
-                    ]
+                    repair_conditions = [MediaItem.deleted_at.is_(None)]
                     self._hydrate_city_overlay_photos(db, persisted_response, repair_conditions)
                     self._store_persisted_fill_cache(persisted_response)
                 self._store_cached_response(cache_key, persisted_response, ttl_seconds=ttl_seconds)

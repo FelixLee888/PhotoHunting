@@ -168,47 +168,52 @@ npm run dev
 
 2. Start an image-only scan on the NAS. The scanner now does metadata extraction only and marks images for background AI analysis instead of calling a hosted model inline.
 
-3. On your Mac, create a worker environment and install Florence dependencies:
+3. On your Mac, create a Qwen4 MLX worker environment (default engine):
 
    ```bash
-   python3 -m venv .venv-florence
-   source .venv-florence/bin/activate
-   pip install -r scripts/requirements-florence.txt
+   python3 -m venv .venv-qwen-mlx
+   source .venv-qwen-mlx/bin/activate
+   pip install -r scripts/requirements-qwen-mlx.txt
    ```
 
-   If you already created the Florence venv with a newer `transformers` release, refresh it with:
+   The default model is `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` (mixed-precision oQ4e 4-bit with bundled MTP head, about 35 GB on disk; downloaded from Hugging Face on first run). Qwen4 checkpoint and MTP support require `mlx-vlm>=0.8.6`, which is pinned by `scripts/requirements-qwen-mlx.txt`; the file also installs `tiktoken` and `xgrammar`, which the Qwen4 tokenizer's remote code imports. The Qwen4 checkpoint requires `trust_remote_code=True`, which the worker enables for this model family. Keep a separate environment for the legacy Florence engine using `scripts/requirements-florence.txt`; do not mix them.
 
-   ```bash
-   pip install --upgrade --force-reinstall -r scripts/requirements-florence.txt
-   ```
-
-4. Run the Florence worker against the NAS-hosted API:
+4. Run the worker against the Mac Studio API:
 
    ```bash
    python scripts/florence_worker.py \
-     --api-base-url http://felix-ts-230:8000/api \
+     --api-base-url http://127.0.0.1:8000/api \
+     --engine qwen-mlx \
      --device auto
    ```
 
-The worker claims pending image jobs from the NAS, downloads each image via `/api/media/{id}/stream`, runs Florence-2 locally on your Mac, and posts normalized AI metadata back through `/api/analysis/results/{id}`.
+   The script defaults to `--engine qwen-mlx` with `mlx-community/Qwen4-35B-A3B-oQ4e-mtp`; pass `--engine florence --model-id microsoft/Florence-2-base-ft` to run the legacy Florence worker instead.
+
+On the Mac Studio, the worker reads photos from its mounted NAS shares and submits metadata to the Studio backend, which writes to local SQLite. The TV app is at `http://192.168.50.115:8000/tv`.
+
+For selected iPhone photos and videos, use the [Mac Studio travel importer](docs/IPHONE_IMPORT.md) to stage locally, group by capture date and GPS, file verified copies on TS-230, and index the new media without scanning the full NAS library.
 
 For a photo library hosted on `Felix-TS-228`, use the [TS-228 scanner](agents/ts228-scanner/README.md) instead of recursively hashing the mounted library on TS-230. The scanner probes first, hashes new or changed photos locally, and resumes from a persistent checkpoint.
 
-### Optional Qwen3.5 image worker (Apple Silicon)
+### Qwen4 MLX image worker (Apple Silicon, default)
 
-Qwen3.5-2B produces more detailed captions than Florence-2-base-ft in a small local travel-photo test, but takes longer per image. Run it in a **separate** Python environment with `mlx-vlm`, `httpx`, `Pillow`, and `pillow-heif`; do not replace the Florence environment. The current Python 3.15 benchmark environment and downloaded model can be used for a one-job pilot:
+The worker runs `mlx-community/Qwen4-35B-A3B-oQ4e-mtp` through `mlx-vlm` (0.8.6 or newer), a mixed-precision oQ4e 4-bit conversion that includes the MTP head. Qwen4 is a 35B-parameter mixture-of-experts model with ~3B active parameters and vision support; the oQ4e build uses about 32.8 GiB of weights and fits a 64 GB Apple Silicon Mac. The worker automatically loads the bundled MTP drafter for speculative decoding; pass `--qwen-draft-model` (or set `PHOTOHUNTING_QWEN_DRAFT_MODEL`) to use an external drafter such as DFlash2 instead. It caches projected vision features across repeated questions about the same prepared image. A local model directory can be supplied with `--model-path`.
+
+Qwen defaults to 1024-pixel inputs, `balanced` analysis, and disabled thinking (`enable_thinking=False`). Balanced analysis returns a caption, object labels, building types, architectural features, readable sign text, and named public-landmark candidates in one structured pass. `--analysis-profile full` adds a separate OCR pass; object labels are image-level descriptions, not bounding boxes. `fast` keeps the caption-only path. Opt-in deeper review (`PHOTOHUNTING_DEEP_REVIEW_IDS`) uses one consolidated 2048-pixel structured pass whose prompt asks for a 3–4 sentence detailed caption and readable sign text directly, instead of separate OCR crops and a dense-caption pass. Invalid structured output falls back to a normal caption. Candidate names require two specific visible features and carry model-reported confidence; high-confidence names and architecture terms enter search tags. Candidates remain unverified in `scene_json.visual_identification`, separate from confirmed location fields, and never write GPS or rename folders. Recognition can be wrong or miss a landmark; it is a review aid. See [landmark recognition](docs/LANDMARK_RECOGNITION.md) for storage and validation details. Qwen processes only pending/failed jobs, so selecting it does **not** automatically re-analyze completed photos. Use `--reprocess-completed` only when deliberately ready for a large re-analysis workload. Do not run the Qwen and Florence workers concurrently against the same pending queue.
+
+Local face detection also runs during image analysis with InsightFace `buffalo_l` on CPU (`scripts/face_analysis.py`). People are clustered automatically but are never named automatically: open **Photos → People** to assign, rename, merge or delete face clusters, then click a person or type their name in the search box to filter photos. Existing images can be backfilled without re-running the VLM using `.venv-qwen-mlx/bin/python scripts/backfill_faces.py --api-base-url http://127.0.0.1:8000/api --source-path-map /share/TS228_Multimedia/Photo=/Volumes/Multimedia/Photo --source-path-map /share/Public/Photo=/Volumes/Public/Photo` (start with `--dry-run --max-items 5`). See [docs/PEOPLE.md](docs/PEOPLE.md).
+
+For a one-job pilot:
 
 ```bash
-cd /Users/felixlee/Documents/PhotoHunting
-/private/tmp/photohunting-model-benchmark-venv/bin/python scripts/florence_worker.py \
+cd /Users/felixlee/workspace/PhotoHunting
+source .venv-qwen-mlx/bin/activate
+python scripts/florence_worker.py \
+  --api-base-url http://127.0.0.1:8000/api \
   --engine qwen-mlx \
-  --model-path /private/tmp/photohunting-models/Qwen3.5-2B-4bit \
-  --api-base-url http://felix-ts-230:8000/api \
   --analysis-profile balanced \
   --limit 1 --once
 ```
-
-Omit `--model-path` to let MLX-VLM obtain `mlx-community/Qwen3.5-2B-4bit` from Hugging Face in a persistent environment. The `/private/tmp` paths above are temporary and may disappear after a reboot. Qwen defaults to 1024-pixel inputs and processes only pending/failed jobs, so selecting it does **not** automatically re-analyze completed photos. `--analysis-profile full` adds a second pass for visible text; Qwen does not currently provide Florence's separate object-detection output. Use `--reprocess-completed` only when deliberately ready for a large re-analysis workload. Do not run the Qwen and Florence workers concurrently against the same pending queue during the pilot.
 
 ## Analysis queue APIs
 
@@ -254,3 +259,5 @@ curl -X POST "http://localhost:8000/api/search/query" \
 - The live NAS-friendly design keeps the scanner metadata-only and uses Florence-2 on your Mac for rich image metadata.
 - Gemini embedding support remains available for search if you explicitly enable it, but it is no longer required for image metadata extraction.
 - The default backend embedding mode is still deterministic so the stack remains runnable without external API keys.
+
+Private conversational search setup and examples: [Natural-language search](docs/NATURAL_SEARCH.md).

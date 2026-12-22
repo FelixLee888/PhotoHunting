@@ -736,13 +736,14 @@ def extract_image_metadata(path: Path) -> dict:
             gps_info: dict[str, Any] = {}
             for key, value in exif.items():
                 tag = ExifTags.TAGS.get(key, key)
-                if tag == "GPSInfo":
-                    gps_info = {
-                        ExifTags.GPSTAGS.get(k, k): _normalize_exif_value(v)
-                        for k, v in value.items()
-                    }
-                else:
+                if tag not in {"GPSInfo", "ExifOffset"}:
                     exif_tags[str(tag)] = _normalize_exif_value(value)
+            for key, value in exif.get_ifd(34665).items():
+                exif_tags[str(ExifTags.TAGS.get(key, key))] = _normalize_exif_value(value)
+            gps_info = {
+                str(ExifTags.GPSTAGS.get(key, key)): _normalize_exif_value(value)
+                for key, value in exif.get_ifd(34853).items()
+            }
             if exif_tags:
                 metadata["exif"] = exif_tags
             if gps_info:

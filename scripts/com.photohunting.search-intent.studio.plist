@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HF_HUB_OFFLINE</key>
+		<string>1</string>
+		<key>TOKENIZERS_PARALLELISM</key>
+		<string>false</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>com.photohunting.search-intent.studio</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/felixlee/workspace/PhotoHunting/.venv-search-mlx/bin/python</string>
+		<string>/Users/felixlee/workspace/PhotoHunting/scripts/search_intent_server.py</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/Users/felixlee/workspace/PhotoHunting/logs/search-intent-studio.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/felixlee/workspace/PhotoHunting/logs/search-intent-studio.log</string>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>WorkingDirectory</key>
+	<string>/Users/felixlee/workspace/PhotoHunting</string>
+</dict>
+</plist>

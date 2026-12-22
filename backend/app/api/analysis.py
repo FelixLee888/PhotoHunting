@@ -1,10 +1,14 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_analysis_queue_service
+from app.api.deps import get_analysis_queue_service, settings_dependency
+from app.core.config import Settings
 from app.db.session import get_db
+from app.models import MediaItem
 from app.schemas.analysis import (
     AnalysisClaimRequest,
     AnalysisHeartbeatResponse,
@@ -13,8 +17,14 @@ from app.schemas.analysis import (
     AnalysisResultRequest,
     AnalysisResultResponse,
     AnalysisStatsResponse,
+    FaceBackfillJob,
+    FaceBackfillListResponse,
+    FaceUpdateRequest,
+    FaceUpdateResponse,
 )
 from app.services.analysis_queue import AnalysisQueueService
+from app.services.ai_effects import analysis_slot
+from app.services.people import invalidate_face_index, replace_media_faces
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 
@@ -47,7 +57,8 @@ def claim_analysis_job(
     db: Session = Depends(get_db),
     service: AnalysisQueueService = Depends(get_analysis_queue_service),
 ):
-    return service.claim_job(db, request, media_id=media_id, body=body)
+    with analysis_slot(body.worker_id):
+        return service.claim_job(db, request, media_id=media_id, body=body)
 
 
 @router.post("/results/{media_id}", response_model=AnalysisResultResponse)
@@ -59,6 +70,74 @@ def submit_analysis_result(
     service: AnalysisQueueService = Depends(get_analysis_queue_service),
 ):
     return service.submit_result(db, media_id=media_id, body=body, background_tasks=background_tasks)
+
+
+@router.get("/faces/pending", response_model=FaceBackfillListResponse)
+def list_pending_face_backfill(
+    request: Request,
+    after_id: str | None = Query(default=None, max_length=64),
+    limit: int = Query(default=100, ge=1, le=200),
+    db: Session = Depends(get_db),
+):
+    statement = (
+        select(MediaItem)
+        .where(
+            MediaItem.deleted_at.is_(None),
+            MediaItem.media_type == "image",
+            MediaItem.faces_processed_at.is_(None),
+        )
+        .order_by(MediaItem.id)
+        .limit(limit)
+    )
+    if after_id:
+        statement = statement.where(MediaItem.id > after_id)
+    items = db.execute(statement).scalars().all()
+    return FaceBackfillListResponse(
+        jobs=[
+            FaceBackfillJob(
+                id=item.id,
+                filename=item.filename,
+                source_path=item.source_path,
+                stream_url=str(request.url_for("stream_media", media_id=item.id)),
+            )
+            for item in items
+        ]
+    )
+
+
+@router.post("/faces/{media_id}", response_model=FaceUpdateResponse)
+def update_analysis_faces(
+    media_id: str,
+    body: FaceUpdateRequest,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(settings_dependency),
+):
+    item = db.get(MediaItem, media_id)
+    if item is None or item.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Media item not found.")
+    if item.media_type != "image":
+        raise HTTPException(status_code=400, detail="Only image analysis jobs are supported.")
+    try:
+        result = replace_media_faces(
+            db,
+            media_id,
+            body.faces_json,
+            threshold=getattr(settings, "face_match_threshold", None),
+        )
+        db.commit()
+    except OperationalError as exc:
+        db.rollback()
+        invalidate_face_index(db)
+        raise HTTPException(status_code=503, detail="Database is busy. Please retry shortly.") from exc
+    except Exception:
+        db.rollback()
+        invalidate_face_index(db)
+        raise
+    return FaceUpdateResponse(
+        media_id=media_id,
+        face_count=result.face_count,
+        new_people=result.new_people,
+    )
 
 
 @router.post("/heartbeat/{worker_id}", response_model=AnalysisHeartbeatResponse)

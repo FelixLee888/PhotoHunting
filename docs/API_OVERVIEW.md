@@ -20,6 +20,25 @@ Base prefix: `/api`
 - `GET /analysis/stats`
 - queue counters by status.
 
+## People and faces
+
+- `GET /analysis/faces/pending`
+- pending face backfill jobs for images without `faces_processed_at` (`after_id`, `limit`); each job includes a `stream_url`.
+- `POST /analysis/faces/{media_id}`
+- replace an image's local face detections without re-running AI captioning.
+- `GET /people`
+- list local face clusters (`named_only`, `min_faces`, `q`, `limit`, `offset`), returning cover media/bbox and counts.
+- `GET /people/{person_id}`
+- cluster detail.
+- `PATCH /people/{person_id}`
+- assign, rename, or clear (`null`) a person's user-confirmed name.
+- `POST /people/{person_id}/merge`
+- merge another cluster (`source_id`) into this person.
+- `DELETE /people/{person_id}`
+- delete the cluster and its face detections; photos are not deleted.
+
+Search accepts `person_ids` (OR facet) and `person` (name match) in addition to `query`; named people typed in `query` are also recognized as a whole-word person filter. See [PEOPLE.md](PEOPLE.md).
+
 ## Ingestion
 
 - `POST /ingest/scan`

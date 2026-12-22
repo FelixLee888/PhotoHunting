@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.photohunting.iphone-import.studio</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/felixlee/workspace/PhotoHunting/backend/.venv/bin/python</string>
+        <string>/Users/felixlee/workspace/PhotoHunting/scripts/iphone_import_auto.py</string>
+        <string>--inbox</string>
+        <string>/Users/felixlee/PhotoHunting-Inbox</string>
+        <string>--destination</string>
+        <string>/Volumes/Public/Photo</string>
+        <string>--plan-dir</string>
+        <string>/Users/felixlee/workspace/PhotoHunting/import-plans</string>
+        <string>--settle-seconds</string>
+        <string>90</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>/Users/felixlee/workspace/PhotoHunting</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StartInterval</key>
+    <integer>120</integer>
+    <key>StandardOutPath</key>
+    <string>/Users/felixlee/workspace/PhotoHunting/logs/iphone-import-studio.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/felixlee/workspace/PhotoHunting/logs/iphone-import-studio.log</string>
+</dict>
+</plist>
