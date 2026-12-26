@@ -74,7 +74,21 @@ class FaceAnalyzerTests(unittest.TestCase):
                 return [{"bbox": [0.1, 0.1, 0.2, 0.2]}]
 
         analyzer.face_analyzer = Working()
+        analyzer._ask = lambda *args, **kwargs: "HUMAN"
         self.assertEqual(analyzer._detect_faces(Image.new("RGB", (10, 10))), [{"bbox": [0.1, 0.1, 0.2, 0.2]}])
+
+    def test_worker_rejects_comics_and_uncertain_faces(self):
+        from florence_worker import QwenMlxAnalyzer
+
+        analyzer = object.__new__(QwenMlxAnalyzer)
+        responses = iter(["HUMAN", "NONHUMAN", "UNCERTAIN"])
+        analyzer._ask = lambda *args, **kwargs: next(responses)
+        faces = [{"bbox": [0.1 * i, 0.1, 0.2, 0.2]} for i in range(3)]
+        self.assertEqual(analyzer._verify_human_faces(Image.new("RGB", (500, 300)), faces), faces[:1])
+
+    def test_tiny_faces_are_not_enlarged_into_unreadable_people(self):
+        app = FakeApp([FakeFace([10, 10, 30, 30], 0.99, [1.0] + [0.0] * 511)])
+        self.assertEqual(FaceAnalyzer(app=app).analyze(Image.new("RGB", (1000, 1000))), [])
 
 
 if __name__ == "__main__":

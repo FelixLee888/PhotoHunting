@@ -46,9 +46,18 @@ export type MediaCard = {
   analysis_version?: string | null;
 };
 
+export type MediaPersonTag = {
+  id: string;
+  name: string | null;
+  face_count: number;
+  faces: { id: string; bbox: [number, number, number, number] }[];
+};
+
 export type MediaDetail = MediaCard & {
   objects: string[];
   people: string[];
+  tagged_people: MediaPersonTag[];
+  faces_processed_at?: string | null;
   caption_ai?: string | null;
   caption_dense?: string | null;
   tags_json: string[];

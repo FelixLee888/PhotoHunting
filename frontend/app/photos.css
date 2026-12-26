@@ -138,9 +138,20 @@
 .phPersonCard{display:flex;flex-direction:column;min-width:0;background:#181c20;border:1px solid #30373e;border-radius:16px;overflow:hidden;transition:border-color .15s,transform .15s}
 .phPersonCard:hover{border-color:#4c5b6a}
 .phPersonCard.phPersonMergeSource{border-color:#a8c7fa;box-shadow:0 0 0 1px #a8c7fa inset}
+.phPeopleControls{border:0;padding:0;margin:0;min-width:0}
+.phPeopleToolbar.phPeopleControls{margin-bottom:14px}
+.phPersonActions.phPeopleControls{margin-top:8px}
+.phPeopleSelection{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:12px 16px;margin-bottom:18px;border:1px solid #4f83bd;border-radius:12px;background:#182b42;font-size:13px}
+.phPeopleSelection small{width:100%;color:#aebbc9}
+.photosApp .phPeopleSelection .phPersonDanger{color:#f2b8b5}
+.phPersonCard.phPersonSelected{border-color:#a8c7fa;box-shadow:0 0 0 2px #a8c7fa inset}
+.phPersonSelect{display:flex;align-items:center;gap:8px;padding:10px 12px;font-size:13px;cursor:pointer;min-height:44px}
+.photosApp .phPersonSelect input{width:18px;height:18px;margin:0;accent-color:#a8c7fa}
 .photosApp .phPersonCover{display:block;width:100%;aspect-ratio:1;padding:0;background:#242a30;overflow:hidden;position:relative}
 .phPersonFace{display:flex;align-items:center;justify-content:center;width:100%;height:100%;background-color:#242a30;background-repeat:no-repeat;transition:transform .2s}
-.phPersonFace img{width:1px;height:1px;opacity:0;pointer-events:none;position:absolute}
+.phPersonFace img{width:100%;height:100%;object-fit:contain;pointer-events:none}
+.phActionDialog [role="alert"]{white-space:pre-line}
+@media(max-width:700px){.phSelectionBar{flex-wrap:wrap;height:auto;min-height:64px;max-height:132px;overflow-y:auto}.phSelectionBar .phDangerButton{font-size:12px;padding:9px 12px}}
 .phPersonCover:hover .phPersonFace{transform:scale(1.04)}
 .phPersonCover:hover .phPersonFaceEmpty{transform:none}
 .phPersonFaceEmpty{color:#83929f;flex-direction:column;gap:6px}
@@ -171,3 +182,35 @@
   .photosApp .phPersonActions .phTextButton{padding:5px 5px;font-size:11px}
   .phPeopleMergeBanner,.phPersonNotice{padding:12px;font-size:12px}
 }
+
+.phPeopleSort{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ph-muted);flex-wrap:wrap}
+.photosApp .phPhotoPeopleSummary{position:absolute;bottom:20px;left:50%;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:8px;max-width:calc(100% - 100px);padding:10px 16px;border:1px solid #ffffff35;border-radius:24px;background:#171b20e8;color:#fff;font-size:13px;box-shadow:0 3px 14px #0006}
+.phPhotoPeopleSummary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phTaggedPhotoSurface{position:relative;width:100%;height:100%;min-height:0;flex-shrink:0}
+.phTaggedPhotoSurface>img{display:block;width:100%;height:100%;object-fit:contain}
+.phViewerFrame.phZoomed>.phTaggedPhotoSurface{width:calc(100% * var(--ph-zoom));height:calc(100% * var(--ph-zoom));max-width:none}
+.phFaceOverlay{position:absolute;pointer-events:none;z-index:3}
+.phFaceTag{position:absolute;border:2px solid #8bd5ff;border-radius:5px;box-shadow:0 0 0 1px #0009}
+.phFaceTagLabel{position:absolute;bottom:100%;left:-2px;display:flex;align-items:center;max-width:210px;width:max-content;background:#102b40f2;color:#fff;border:1px solid #8bd5ff;border-radius:7px 7px 0 0;pointer-events:auto;box-shadow:0 2px 8px #0006;font-size:12px}
+.phFaceTagLabel>span{padding:6px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:155px}
+.photosApp .phFaceTagLabel>button{display:grid;place-items:center;flex-shrink:0;width:32px;height:32px;padding:0;border-left:1px solid #8bd5ff66;color:#fff;font-size:23px;line-height:1}
+.photosApp .phFaceTagLabel>button:hover{background:#813d45}
+.photosApp .phFaceTagLabel>button:focus-visible{outline:2px solid white;outline-offset:2px}
+.phFaceTag:focus-within,.phFaceTag:hover{z-index:5}
+.phFaceTagRight .phFaceTagLabel{left:auto;right:-2px}
+.phFaceTagBelow .phFaceTagLabel{bottom:auto;top:100%;border-radius:0 0 7px 7px}
+.phFaceTagTools{position:absolute;top:12px;right:22px;z-index:6;display:grid;justify-items:end;gap:6px;max-width:min(280px,65%)}
+.photosApp .phFaceTagTools>.phTextButton{display:flex;align-items:center;gap:7px;min-height:40px;padding:8px 14px;border:1px solid #ffffff50;border-radius:22px;background:#171b20ed;color:white}
+.phFaceTagTools svg{width:18px;height:18px}
+.phFaceTagTools p{margin:0;padding:8px 12px;border-radius:10px;background:#171b20ed;color:white;font-size:12px;line-height:1.5}
+@media(max-width:700px){.phFaceTagTools{right:18px;top:8px}.photosApp .phFaceTagLabel>button{width:40px;height:40px}.phFaceTagLabel>span{max-width:110px;font-size:11px}}
+.phPhotoPeopleSummary svg,.phPhotoPeople li>svg{width:18px;height:18px;flex-shrink:0}
+.phPhotoPeople{margin:18px 0;padding-bottom:16px;border-bottom:1px solid #ffffff25}
+.phPhotoPeople h3{font-size:15px;font-weight:500;margin:0 0 10px}
+.phPhotoPeople p{font-size:12px;line-height:1.5;color:#aeb4b8}
+.phPhotoPeople ul{list-style:none;padding:0;margin:12px 0 0;display:grid;gap:8px}
+.phPhotoPeople li{display:flex;align-items:center;gap:8px}
+.phPhotoPeople li>span{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px}
+.photosApp .phPhotoPeople .phTextButton{flex-shrink:0;color:#f2b8b5;padding:8px;font-size:12px}
+.photosApp .phPhotoPeople button:focus-visible,.photosApp .phPhotoPeopleSummary:focus-visible{outline:2px solid #a8c7fa;outline-offset:3px}
+.photosApp .phPeopleSort select{width:auto;max-width:100%;margin:0;padding:9px 12px;border:1px solid #454b53;border-radius:20px;background:#202124;color:#e3e3e3;font:inherit}

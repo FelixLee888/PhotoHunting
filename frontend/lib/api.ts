@@ -1,4 +1,4 @@
-import type { AnalysisStats, LibraryStats, LibraryYear, MapResponse, MediaCard, MediaDetail, PeopleListResponse, PersonSummary, ScanStatus, SearchRequest, SearchResponse, TimelineMonth, TripSummary, TVHomeResponse, TVPlaylistResponse, WordCloudEntry, YearMediaGroup } from "./types";
+import type { AnalysisStats, LibraryStats, LibraryYear, MapResponse, MediaCard, MediaDetail, MediaPersonTag, PeopleListResponse, PersonSummary, ScanStatus, SearchRequest, SearchResponse, TimelineMonth, TripSummary, TVHomeResponse, TVPlaylistResponse, WordCloudEntry, YearMediaGroup } from "./types";
 
 const MONTHS_CACHE_TTL_MS = 60_000;
 const MAP_CACHE_VERSION = "v10";
@@ -297,7 +297,12 @@ export async function searchMedia(request: SearchRequest, signal?: AbortSignal):
   return response.json();
 }
 
+export function personPreviewUrl(personId: string): string {
+  return `${resolveApiBase()}/people/${encodeURIComponent(personId)}/preview`;
+}
+
 export async function fetchPeople(params?: {
+  sort?: "name" | "popularity";
   namedOnly?: boolean;
   minFaces?: number;
   q?: string;
@@ -305,6 +310,7 @@ export async function fetchPeople(params?: {
   offset?: number;
 }, signal?: AbortSignal): Promise<PeopleListResponse> {
   const query = new URLSearchParams();
+  if (params?.sort) query.set("sort", params.sort);
   if (params?.namedOnly) query.set("named_only", "true");
   if (params?.minFaces) query.set("min_faces", String(params.minFaces));
   if (params?.q) query.set("q", params.q);
@@ -725,6 +731,15 @@ export async function fetchMedia(mediaId: string, signal?: AbortSignal): Promise
   return response.json();
 }
 
+export async function removeMediaPersonTag(mediaId: string, personId: string, faceId?: string): Promise<MediaPersonTag[]> {
+  const target = faceId ? `faces/${encodeURIComponent(faceId)}` : `people/${encodeURIComponent(personId)}`;
+  const response = await fetch(`${resolveApiBase()}/media/${encodeURIComponent(mediaId)}/${target}`, { method: "DELETE", cache: "no-store" });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(typeof error?.detail === "string" ? error.detail : "Tag could not be removed. Please try again.");
+  }
+  return response.json();
+}
 
 export async function fetchAllTripSummaries(signal?: AbortSignal): Promise<TripSummary[]> {
   const albums: TripSummary[] = [];

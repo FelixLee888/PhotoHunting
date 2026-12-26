@@ -13,15 +13,15 @@ from time import monotonic
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import Integer, Text, and_, case, cast, func, or_, select, text
+from sqlalchemy import Integer, Text, and_, case, cast, func, or_, select, text, update
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.api.deps import settings_dependency
 from app.core.config import Settings
 from app.db.session import get_db
-from app.models import MediaItem
-from app.schemas.common import LibraryYear, MediaCard, MediaDetail, SegmentSummary, TimelineMonth, TripSummary, WordCloudEntry, YearMediaGroup
+from app.models import FaceDetection, MediaItem, Person
+from app.schemas.common import LibraryYear, MediaCard, MediaDetail, MediaFaceTag, MediaPersonTag, SegmentSummary, TimelineMonth, TripSummary, WordCloudEntry, YearMediaGroup
 from app.services.metadata import infer_trip_from_path
 from app.services.previews import ensure_preview, preview_url_for_media
 from app.services.source_paths import resolve_source_path
@@ -999,6 +999,11 @@ class PhotoBatch(BaseModel):
     action: Literal["trash", "restore"]
 
 
+class PermanentDeletion(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+    confirmation: Literal["DELETE"]
+
+
 class AlbumAddition(BaseModel):
     ids: list[str] = Field(min_length=1, max_length=200)
     name: str = Field(min_length=1, max_length=160)
@@ -1040,6 +1045,66 @@ def photo_trash(limit: int = Query(72, ge=1, le=200), offset: int = Query(0, ge=
     condition = and_(MediaItem.deleted_at.is_not(None), MediaItem.metadata_json["photohunting_user"]["trashed_at"].as_string().is_not(None))
     rows = db.execute(_media_card_select().where(condition).order_by(MediaItem.deleted_at.desc(), MediaItem.id).limit(limit).offset(offset)).all()
     return [_media_card_from_row(row) for row in rows]
+
+
+@router.post("/operations/permanent-delete")
+def permanently_delete_photos(
+    body: PermanentDeletion,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(settings_dependency),
+):
+    from app.services.photo_actions import user_trashed, unlink_original, mark_permanently_deleted
+    from app.services.people import replace_media_faces, invalidate_face_index
+    from app.services.summary_store import refresh_media_items_summaries, refresh_materialized_totals, invalidate_runtime_caches
+    from app.api.deps import get_map_service
+
+    items = _selected_items(db, body.ids, include_trashed=True)
+    if any(not item.deleted_at or not user_trashed(item) for item in items):
+        raise HTTPException(409, "Only items already in Bin can be permanently deleted. Nothing was deleted.")
+    if any(item.analysis_status == "claimed" for item in items):
+        raise HTTPException(409, "A selected item is still being analyzed. Wait for the worker to finish, then retry.")
+    ids = [item.id for item in items]
+    deleted, failures = [], []
+    # Disk deletion cannot be rolled back. Commit each item separately and report
+    # partial successes accurately; failed items stay in Bin for retry.
+    for media_id in ids:
+        item = db.get(MediaItem, media_id)
+        try:
+            # Reserve a write lock before rechecking so a concurrent Restore
+            # cannot make this file live again while it is being unlinked.
+            locked = db.execute(update(MediaItem).where(
+                MediaItem.id == media_id,
+                MediaItem.deleted_at.is_not(None),
+                MediaItem.metadata_json["photohunting_user"]["trashed_at"].as_string().is_not(None),
+                or_(MediaItem.analysis_status.is_(None), MediaItem.analysis_status != "claimed"),
+            ).values(deleted_at=MediaItem.deleted_at))
+            if locked.rowcount != 1:
+                raise ValueError("Item is no longer eligible for permanent deletion.")
+            db.refresh(item)
+            if not item.deleted_at or not user_trashed(item) or item.analysis_status == "claimed":
+                raise ValueError("Item is no longer eligible for permanent deletion.")
+            unlink_original(item, settings)
+            replace_media_faces(db, media_id, [])
+            mark_permanently_deleted(item)
+            db.flush()
+            refresh_media_items_summaries(db, {media_id: item.analysis_status})
+            refresh_materialized_totals(db.connection())
+            db.commit()
+            deleted.append(media_id)
+        except (OSError, ValueError) as error:
+            db.rollback()
+            invalidate_face_index(db)
+            failures.append({"id": media_id, "filename": item.filename, "error": str(error)})
+        except Exception:
+            db.rollback()
+            invalidate_face_index(db)
+            # A disk unlink may already have succeeded. Retrying safely finalizes
+            # a missing leaf; never claim that the file can be restored.
+            failures.append({"id": media_id, "filename": item.filename,
+                             "error": "Could not finalize deletion. The original may already be gone. Retry to finish."})
+    invalidate_runtime_caches()
+    get_map_service().invalidate_cache(persisted=True)
+    return {"ids": deleted, "failures": failures, "action": "permanent_delete"}
 
 
 @router.get("/operations/albums")
@@ -1134,6 +1199,60 @@ def download_selection(body: DownloadSelection, db: Session = Depends(get_db), s
     return StreamingResponse(chunks(), media_type="application/zip", headers={"Content-Disposition": 'attachment; filename="PhotoHunting-selection.zip"', "Cache-Control": "no-store"})
 
 
+def _media_people_tags(db: Session, media_id: str) -> list[MediaPersonTag]:
+    rows = db.execute(
+        select(Person.id, Person.name, FaceDetection.id, FaceDetection.bbox)
+        .join(FaceDetection, FaceDetection.person_id == Person.id)
+        .where(FaceDetection.media_id == media_id)
+        .order_by(Person.name.is_(None), func.lower(Person.name), Person.id, FaceDetection.id)
+    ).all()
+    people: dict[str, MediaPersonTag] = {}
+    for key, name, face_id, bbox in rows:
+        if key not in people:
+            people[key] = MediaPersonTag(id=key, name=name, face_count=0)
+        people[key].faces.append(MediaFaceTag(id=face_id, bbox=bbox))
+        people[key].face_count += 1
+    return list(people.values())
+
+
+@router.delete("/{media_id}/people/{person_id}", response_model=list[MediaPersonTag])
+def remove_media_person_tag(media_id: str, person_id: str, db: Session = Depends(get_db)):
+    item = db.get(MediaItem, media_id)
+    if item is None or item.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Media item not found.")
+    face_ids = db.execute(select(FaceDetection.id).where(
+        FaceDetection.media_id == media_id, FaceDetection.person_id == person_id,
+    )).scalars().all()
+    return _remove_media_face_tags(db, media_id, list(face_ids))
+
+
+@router.delete("/{media_id}/faces/{face_id}", response_model=list[MediaPersonTag])
+def remove_media_face_tag(media_id: str, face_id: str, db: Session = Depends(get_db)):
+    item = db.get(MediaItem, media_id)
+    if item is None or item.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Media item not found.")
+    # The service also scopes IDs to this photo: an ID from another photo
+    # must never remove someone else's tag.
+    return _remove_media_face_tags(db, media_id, [face_id])
+
+
+def _remove_media_face_tags(db: Session, media_id: str, face_ids: list[str]) -> list[MediaPersonTag]:
+    from app.services.people import invalidate_face_index, reject_media_faces
+
+    try:
+        reject_media_faces(db, media_id, face_ids, preserve_empty=True)
+        db.commit()
+    except OperationalError as exc:
+        db.rollback()
+        invalidate_face_index(db)
+        raise HTTPException(status_code=503, detail="Database is busy. Please retry shortly.") from exc
+    except Exception:
+        db.rollback()
+        invalidate_face_index(db)
+        raise
+    return _media_people_tags(db, media_id)
+
+
 @router.get("/{media_id}", response_model=MediaDetail)
 def get_media(media_id: str, db: Session = Depends(get_db)):
     item = db.get(MediaItem, media_id)
@@ -1165,6 +1284,8 @@ def get_media(media_id: str, db: Session = Depends(get_db)):
         analysis_version=item.analysis_version,
         objects=item.objects,
         people=item.people,
+        tagged_people=_media_people_tags(db, media_id),
+        faces_processed_at=item.faces_processed_at,
         caption_ai=item.caption_ai,
         caption_dense=item.caption_dense,
         tags_json=item.tags_json,

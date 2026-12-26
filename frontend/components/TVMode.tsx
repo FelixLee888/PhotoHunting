@@ -161,7 +161,7 @@ export function TVMode({ initialScreen = "home" }: { initialScreen?: TVScreen })
   const screenRef = useRef<TVScreen>(initialScreen);
   const setScreen = useCallback((next: TVScreen | ((current: TVScreen) => TVScreen)) => {
     const target = typeof next === "function" ? next(screenRef.current) : next;
-    const path = target === "geomap" ? "/map/" : "/tv/";
+    const path = target === "geomap" ? "/places/" : "/tv/";
     if (window.location.pathname.replace(/\/$/, "") !== path.replace(/\/$/, "")) {
       window.history.pushState({ ...window.history.state }, "", path);
     }
@@ -170,7 +170,7 @@ export function TVMode({ initialScreen = "home" }: { initialScreen?: TVScreen })
   }, []);
   useEffect(() => {
     const restore = () => {
-      const target = window.location.pathname.replace(/\/$/, "") === "/map" ? "geomap" : "home";
+      const target = ["/map", "/places"].includes(window.location.pathname.replace(/\/$/, "")) ? "geomap" : "home";
       screenRef.current = target;
       setScreenState(target);
     };
@@ -983,6 +983,12 @@ export function TVMode({ initialScreen = "home" }: { initialScreen?: TVScreen })
         {heroPhoto?.thumbnail_url ? <img alt="" className="tvBackdropImage" decoding="async" src={heroPhoto.thumbnail_url} /> : null}
       </div>
 
+      {!activePlaylist ? (
+        <a className="tvFireworkLink" href="/tv/firework/" title="People fireworks over the sea" onKeyDown={(event) => {
+          if (event.key === "Enter") event.stopPropagation();
+          if (event.key === " ") { event.preventDefault(); event.stopPropagation(); event.currentTarget.click(); }
+        }}>✦ Firework</a>
+      ) : null}
       {!activePlaylist ? (
         <button
           aria-label={screen === "geomap" ? "Show memory wall" : "Show GeoMap"}

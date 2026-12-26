@@ -105,6 +105,8 @@ class IngestionService:
         checksum = precomputed_checksum or compute_checksum(file_path)
         stored_path = canonical_source_path(file_path, self.settings)
         existing_by_path = db.scalar(select(MediaItem).where(MediaItem.source_path == stored_path))
+        if existing_by_path and (existing_by_path.metadata_json or {}).get("photohunting_user", {}).get("permanently_deleted_at"):
+            return "skipped"
         moved_item = None
         if existing_by_path is None:
             checksum_matches = db.scalars(select(MediaItem).where(MediaItem.checksum == checksum)).all()
@@ -112,7 +114,8 @@ class IngestionService:
                 (
                     candidate
                     for candidate in checksum_matches
-                    if not resolve_source_path(candidate.source_path, self.settings).is_file()
+                    if not (candidate.metadata_json or {}).get("photohunting_user", {}).get("permanently_deleted_at")
+                    and not resolve_source_path(candidate.source_path, self.settings).is_file()
                 ),
                 None,
             )
@@ -253,7 +256,8 @@ class IngestionService:
         item.metadata_json = metadata_json
         item.embedding = self.embedder.embed_document(build_embedding_source(item))
         item.last_seen_at = datetime.utcnow()
-        if not (metadata_json.get("photohunting_user") or {}).get("trashed_at"):
+        user_state = metadata_json.get("photohunting_user") or {}
+        if not user_state.get("trashed_at") and not user_state.get("permanently_deleted_at"):
             item.deleted_at = None
 
         db.flush()

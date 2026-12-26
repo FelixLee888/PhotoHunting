@@ -78,6 +78,11 @@ class FaceBackfillJob(BaseModel):
     filename: str
     source_path: str
     stream_url: str
+    faces_json: list[dict[str, Any]] | None = None
+
+
+class FaceReviewRequest(BaseModel):
+    rejected_face_ids: list[str] = Field(default_factory=list, max_length=1000)
 
 
 class FaceBackfillListResponse(BaseModel):

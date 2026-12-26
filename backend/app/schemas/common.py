@@ -85,9 +85,23 @@ class TripSummary(BaseModel):
     cover: MediaCard | None = None
 
 
+class MediaFaceTag(BaseModel):
+    id: str
+    bbox: list[float]
+
+
+class MediaPersonTag(BaseModel):
+    id: str
+    name: str | None = None
+    face_count: int
+    faces: list[MediaFaceTag] = Field(default_factory=list)
+
+
 class MediaDetail(MediaCard):
     objects: list[str] = Field(default_factory=list)
     people: list[str] = Field(default_factory=list)
+    tagged_people: list[MediaPersonTag] = Field(default_factory=list)
+    faces_processed_at: datetime | None = None
     caption_ai: str | None = None
     caption_dense: str | None = None
     tags_json: list[str] = Field(default_factory=list)

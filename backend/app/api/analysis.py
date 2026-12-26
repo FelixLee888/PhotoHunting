@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_analysis_queue_service, settings_dependency
 from app.core.config import Settings
 from app.db.session import get_db
-from app.models import MediaItem
+from app.models import FaceDetection, MediaItem
 from app.schemas.analysis import (
     AnalysisClaimRequest,
     AnalysisHeartbeatResponse,
@@ -21,10 +21,11 @@ from app.schemas.analysis import (
     FaceBackfillListResponse,
     FaceUpdateRequest,
     FaceUpdateResponse,
+    FaceReviewRequest,
 )
 from app.services.analysis_queue import AnalysisQueueService
 from app.services.ai_effects import analysis_slot
-from app.services.people import invalidate_face_index, replace_media_faces
+from app.services.people import invalidate_face_index, replace_media_faces, reject_media_faces
 
 router = APIRouter(prefix="/analysis", tags=["analysis"])
 
@@ -77,6 +78,7 @@ def list_pending_face_backfill(
     request: Request,
     after_id: str | None = Query(default=None, max_length=64),
     limit: int = Query(default=100, ge=1, le=200),
+    with_faces: bool = Query(default=False),
     db: Session = Depends(get_db),
 ):
     statement = (
@@ -84,7 +86,10 @@ def list_pending_face_backfill(
         .where(
             MediaItem.deleted_at.is_(None),
             MediaItem.media_type == "image",
-            MediaItem.faces_processed_at.is_(None),
+            (
+                select(FaceDetection.id).where(FaceDetection.media_id == MediaItem.id).exists()
+                if with_faces else MediaItem.faces_processed_at.is_(None)
+            ),
         )
         .order_by(MediaItem.id)
         .limit(limit)
@@ -99,10 +104,31 @@ def list_pending_face_backfill(
                 filename=item.filename,
                 source_path=item.source_path,
                 stream_url=str(request.url_for("stream_media", media_id=item.id)),
+                faces_json=[
+                    {"id": face.id, "bbox": face.bbox, "det_score": face.det_score, "embedding": face.embedding}
+                    for face in db.execute(select(FaceDetection).where(FaceDetection.media_id == item.id)).scalars()
+                ] if with_faces else None,
             )
             for item in items
         ]
     )
+
+
+@router.post("/faces/{media_id}/review")
+def review_analysis_faces(
+    media_id: str, body: FaceReviewRequest, db: Session = Depends(get_db),
+):
+    item = db.get(MediaItem, media_id)
+    if item is None or item.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Media item not found.")
+    try:
+        removed = reject_media_faces(db, media_id, body.rejected_face_ids)
+        db.commit()
+    except Exception:
+        db.rollback()
+        invalidate_face_index(db)
+        raise
+    return {"media_id": media_id, "removed": removed}
 
 
 @router.post("/faces/{media_id}", response_model=FaceUpdateResponse)

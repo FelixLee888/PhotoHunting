@@ -6169,3 +6169,6 @@ textarea {
     right: 20px;
   }
 }
+/* Dedicated TV people/fireworks route; does not start the music player. */
+.tvFireworkLink{position:fixed;top:28px;left:32px;z-index:55;display:inline-flex;align-items:center;gap:8px;padding:12px 20px;border:1px solid #e6c98c70;border-radius:28px;background:#07101dbb;color:#f5dfb0;font-size:14px;text-decoration:none;backdrop-filter:blur(12px)}
+.tvFireworkLink:hover,.tvFireworkLink:focus-visible{background:#233347;color:#fff;outline:2px solid #e6c98c;outline-offset:3px}

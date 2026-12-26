@@ -318,6 +318,27 @@ def test_analysis_result_payload_stores_faces(db):
     invalidate_face_index(db)
 
 
+def test_review_removes_only_false_face_and_preserves_names_and_other_media(db):
+    from app.services.people import reject_media_faces
+    add_media(db, "review1")
+    add_media(db, "review2")
+    replace_media_faces(db, "review1", [face(ALICE_A), face(BOB)])
+    replace_media_faces(db, "review2", [face(ALICE_B)])
+    db.commit()
+    rows = db.execute(select(FaceDetection)).scalars().all()
+    alice = db.get(Person, next(row.person_id for row in rows if row.media_id == "review2"))
+    alice.name = "User-confirmed name"
+    alice_id = alice.id
+    rejected = next(row for row in rows if row.person_id != alice_id)
+    unrelated = next(row for row in rows if row.media_id == "review2")
+    assert reject_media_faces(db, "review1", [rejected.id, unrelated.id]) == 1
+    db.commit()
+    assert db.get(Person, alice_id).name == "User-confirmed name"
+    assert db.get(Person, alice_id).face_count == 2
+    assert db.get(FaceDetection, unrelated.id) is not None
+    assert db.get(Person, rejected.person_id) is None
+
+
 def test_face_only_analysis_endpoints_process_pending_media(db_engine):
     from app.api import analysis as analysis_api
     from app.api.deps import settings_dependency
@@ -365,6 +386,12 @@ def test_face_only_analysis_endpoints_process_pending_media(db_engine):
         payload = submitted.json()
         assert payload["face_count"] == 1 and payload["new_people"] == 1
         assert client.get("/analysis/faces/pending").json()["jobs"] == []
+        review_jobs = client.get("/analysis/faces/pending", params={"with_faces": True}).json()["jobs"]
+        assert [job["id"] for job in review_jobs] == ["m1"]
+        face_id = review_jobs[0]["faces_json"][0]["id"]
+        reviewed = client.post("/analysis/faces/m1/review", json={"rejected_face_ids": [face_id]})
+        assert reviewed.status_code == 200 and reviewed.json()["removed"] == 1
+        assert client.get("/analysis/faces/pending", params={"with_faces": True}).json()["jobs"] == []
 
         replaced = client.post("/analysis/faces/m1", json={"faces_json": []})
         assert replaced.status_code == 200 and replaced.json()["face_count"] == 0
@@ -373,3 +400,97 @@ def test_face_only_analysis_endpoints_process_pending_media(db_engine):
 
     with Session(db_engine) as cleanup:
         invalidate_face_index(cleanup)
+
+
+def test_named_people_sort_by_distinct_photo_count_before_pagination(people_client):
+    client, engine = people_client
+    with Session(engine) as db:
+        db.add_all([
+            Person(id="a"*32, name="Alice", face_count=100, media_count=2),
+            Person(id="b"*32, name="Bob", face_count=8, media_count=8),
+            Person(id="c"*32, name="Carol", face_count=8, media_count=8),
+            Person(id="d"*32, name=None, face_count=50, media_count=50),
+        ])
+        db.commit()
+    def names(**params):
+        response = client.get("/people", params={"named_only":True, **params})
+        assert response.status_code == 200
+        return [p["name"] for p in response.json()["people"]]
+    assert names(sort="popularity", limit=2) == ["Bob", "Carol"]
+    assert names(sort="popularity", limit=2, offset=2) == ["Alice"]
+    assert names(sort="name") == ["Alice", "Bob", "Carol"]
+    assert names(sort="popularity", q="Ali") == ["Alice"]
+    assert client.get("/people", params={"sort":"invalid"}).status_code == 422
+
+
+def test_named_merged_person_matches_known_appearance_beyond_average(db):
+    # Two appearances confirmed as one person by a manual merge. Averaging
+    # hides the first appearance below the ordinary match threshold.
+    a = make_embedding((0, 1.0))
+    b = make_embedding((0, -0.8), (1, 0.6))
+    for mid in ["pose-a", "pose-b", "new-a"]: add_media(db, mid)
+    replace_media_faces(db, "pose-a", [face(a)], threshold=.99)
+    replace_media_faces(db, "pose-b", [face(b)], threshold=.99)
+    db.commit()
+    pa = db.get(Person, db.scalar(select(FaceDetection.person_id).where(FaceDetection.media_id=="pose-a")))
+    pb = db.get(Person, db.scalar(select(FaceDetection.person_id).where(FaceDetection.media_id=="pose-b")))
+    pa.name="Known person";pa.named_at=datetime.utcnow()
+    merge_people(db, pa, pb);db.commit()
+    assert sum(x*y for x,y in zip(pa.centroid,a)) < .5
+    result=replace_media_faces(db,"new-a",[face(a)],threshold=.5);db.commit()
+    assert result.new_people==0
+    assert db.scalar(select(FaceDetection.person_id).where(FaceDetection.media_id=="new-a"))==pa.id
+    assert db.get(Person,pa.id).media_count==3
+
+
+def test_named_gallery_abstains_when_different_people_are_ambiguous():
+    from app.services.people import _NamedFaceGallery
+    a=make_embedding((0,1.0))
+    b=make_embedding((0,1.0),(1,.1))
+    gallery=_NamedFaceGallery({"person-a":[a,a],"person-b":[b]})
+    person_id, best, runner_up=gallery.best(a)
+    assert person_id=="person-a"
+    assert best-runner_up < .05
+
+
+def test_naming_immediately_enables_exemplars_in_warm_index(people_client):
+    client,engine=people_client
+    with Session(engine) as db:
+        a=make_embedding((0,1.0)); b=make_embedding((0,-.8),(1,.6))
+        for mid in ["warm-a","warm-b","warm-new"]:add_media(db,mid)
+        replace_media_faces(db,"warm-a",[face(a)],threshold=.99)
+        replace_media_faces(db,"warm-b",[face(b)],threshold=.99);db.commit()
+        pa=db.get(Person,db.scalar(select(FaceDetection.person_id).where(FaceDetection.media_id=="warm-a")))
+        pb=db.get(Person,db.scalar(select(FaceDetection.person_id).where(FaceDetection.media_id=="warm-b")))
+        merge_people(db,pa,pb);db.commit();pid=pa.id
+        # Warm the index before assigning a name, like an active worker.
+        from app.services.people import _ensure_index,_engine_key
+        _ensure_index(db,_engine_key(db))
+    assert client.patch(f"/people/{pid}",json={"name":"Known person"}).status_code==200
+    with Session(engine) as db:
+        result=replace_media_faces(db,"warm-new",[face(a)],threshold=.5);db.commit()
+        assert result.new_people==0
+        assert db.scalar(select(FaceDetection.person_id).where(FaceDetection.media_id=="warm-new"))==pid
+
+
+def test_ambiguous_named_examples_do_not_assign_a_name(db):
+    a=make_embedding((0,1.0)); b=make_embedding((0,1.0),(2,.1))
+    alternate_a=make_embedding((0,-.8),(1,.6))
+    alternate_b=make_embedding((0,-.8),(3,.6))
+    for index,(label,first,second) in enumerate([
+        ("Person A",a,alternate_a),("Person B",b,alternate_b)
+    ]):
+        mids=[f"ambiguous-{index}-a",f"ambiguous-{index}-b"]
+        for mid in mids:add_media(db,mid)
+        centroid=[(x+y)/2 for x,y in zip(first,second)]
+        person=Person(name=label,centroid=centroid,face_count=2,media_count=2)
+        db.add(person);db.flush()
+        for mid,embedding in zip(mids,[first,second]):
+            db.add(FaceDetection(media_id=mid,person_id=person.id,bbox=[.1,.1,.2,.25],det_score=.9,embedding=embedding))
+        db.commit()
+    add_media(db,"ambiguous-new")
+    invalidate_face_index(db)
+    result=replace_media_faces(db,"ambiguous-new",[face(a)],threshold=.5);db.commit()
+    assert result.new_people==1
+    matched=db.scalar(select(FaceDetection.person_id).where(FaceDetection.media_id=="ambiguous-new"))
+    assert db.get(Person,matched).name is None

@@ -36,11 +36,37 @@ SUBJECT_SYNONYMS = {
     "beach": ["beach", "beaches", "shore", "seaside"],
     "gray": ["gray", "grey"],
     "sailing": ["sailing", "sailboat", "yacht", "yachting"],
+    "sea": ["sea", "seas", "ocean", "oceans", "seawater"],
 }
 # Appearance introduced with "in" is not geography ("cats in black color").
 COLORS = r"(?:black|white|grey|gray|red|orange|yellow|green|blue|purple|pink|brown|golden|silver|beige|ginger|tabby)"
 COLOR_PHRASE = rf"{COLORS}(?:\s*(?:and|&|-)\s*{COLORS})*(?:\s+colou?r(?:s|ed)?)?"
 APPEARANCE = re.compile(rf"\b(?:in|of)\s+({COLOR_PHRASE})(?=\s+(?:in|from|at|during)\b|[.,!?]*\s*$)", re.I)
+
+# Generic visual settings are subjects, not literal city/place names.
+# Match complete phrases only so named places such as "Red Sea" stay intact.
+SCENE_NOUNS = r"(?:sea|ocean|beach|pool|swimming pool|forest|woods|park|garden|snow|mountains?)"
+SCENE_LOCATION = re.compile(rf"(?:(?:the|a|an)\s+)?({SCENE_NOUNS})", re.I)
+SCENE_PHRASE = re.compile(
+    rf"\b(?:in|at|on|by|near)\s+(?:(?:the|a|an)\s+)?({SCENE_NOUNS})"
+    rf"(?=\s+(?:in|from|at|during)\b|[.,!?]*\s*$)",
+    re.I,
+)
+
+
+def normalize_scenes(intent: SearchContext, query: str) -> SearchContext:
+    scenes = [match[1] for match in SCENE_PHRASE.finditer(query)]
+    if intent.location:
+        scene = SCENE_LOCATION.fullmatch(intent.location.strip())
+        if scene:
+            scenes.append(scene[1])
+            intent.location = None
+    subject = intent.subject_query
+    for scene in dict.fromkeys(value.lower() for value in scenes):
+        if not re.search(rf"(?<!\w){re.escape(scene)}(?!\w)", subject, re.I):
+            subject += " " + scene
+    intent.subject_query = " ".join(subject.split())[:300]
+    return intent
 
 
 def color_terms(text: str) -> list[str]:
@@ -252,6 +278,9 @@ def rule_intent(query: str, previous: SearchContext | None, today: date) -> Sear
         context.date_from, context.date_to = date(year, 1, 1), date(year, 12, 31)
         text = re.sub(r"\b(?:last|this) year\b", "", text, flags=re.I)
     text = re.sub(r"\b(?:during|taken|in|from)\s*$", "", text, flags=re.I).strip()
+    # Leave scene words in the subject before extracting trailing geography:
+    # "in the sea in Thailand" -> "sea in Thailand".
+    text = SCENE_PHRASE.sub(lambda match: match[1], text)
     loc = re.search(r"\b(?:in|from|at)\s+([A-Za-z][A-Za-z .'-]*?)\s*$", text, re.I)
     if loc:
         context.location = loc[1].strip(" .")
@@ -266,7 +295,7 @@ def rule_intent(query: str, previous: SearchContext | None, today: date) -> Sear
     text = " ".join(text.split()).strip(" .,?!")
     if text or not follow:
         context.subject_query = text[:300]
-    return normalize_appearance(context, query)
+    return normalize_scenes(normalize_appearance(context, query), query)
 
 
 @lru_cache(maxsize=512)
@@ -304,7 +333,7 @@ def resolve_search(request, settings):
     data, parser = _interpret(query[:1000], context_json, date.today().isoformat(),
                               getattr(settings, "search_intent_endpoint", ""),
                               getattr(settings, "search_intent_timeout_seconds", 6.0), int(time.time() // 300))
-    intent = SearchContext.model_validate(data)
+    intent = normalize_scenes(SearchContext.model_validate(data), query)
     # A model may repeat the location inside the subject for bare/terse
     # requests ("Japan food of 2018" -> subject "Japan food", location "Japan").
     # Keep the structured location filter and remove the repeated place name

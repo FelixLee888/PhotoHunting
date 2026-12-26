@@ -203,6 +203,8 @@ Qwen defaults to 1024-pixel inputs, `balanced` analysis, and disabled thinking (
 
 Local face detection also runs during image analysis with InsightFace `buffalo_l` on CPU (`scripts/face_analysis.py`). People are clustered automatically but are never named automatically: open **Photos → People** to assign, rename, merge or delete face clusters, then click a person or type their name in the search box to filter photos. Existing images can be backfilled without re-running the VLM using `.venv-qwen-mlx/bin/python scripts/backfill_faces.py --api-base-url http://127.0.0.1:8000/api --source-path-map /share/TS228_Multimedia/Photo=/Volumes/Multimedia/Photo --source-path-map /share/Public/Photo=/Volumes/Public/Photo` (start with `--dry-run --max-items 5`). See [docs/PEOPLE.md](docs/PEOPLE.md).
 
+Face-only backfill now loads Qwen for human/nonhuman crop verification: pause the main image worker between jobs before running it, and resume afterward. Existing false positives can be reviewed with `--review-existing`, preserving surviving person IDs and names. People thumbnails are cropped directly from original-resolution photos rather than magnifying the full-photo preview.
+
 For a one-job pilot:
 
 ```bash

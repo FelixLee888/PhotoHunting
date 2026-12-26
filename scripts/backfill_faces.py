@@ -2,8 +2,9 @@
 """Backfill local face detections/embeddings for images that do not have them.
 
 The normal Qwen worker runs face analysis together with image analysis. This
-script uses the face-only API endpoint so existing libraries can be filled in
-without re-running the (much slower) VLM analysis. Run it with the worker
+script uses the face-only API endpoint without regenerating captions. Qwen
+verifies individual face crops locally; pause the normal Qwen worker first.
+Run it with the worker
 environment because that is where insightface/onnxruntime are installed:
 
     .venv-qwen-mlx/bin/python scripts/backfill_faces.py
@@ -18,7 +19,7 @@ import time
 from pathlib import Path
 
 from face_analysis import FaceAnalyzer
-from florence_worker import DEFAULT_API_BASE_URL, PhotoHuntingApiClient
+from florence_worker import DEFAULT_API_BASE_URL, PhotoHuntingApiClient, register_heif_opener
 
 
 def parse_args() -> argparse.Namespace:
@@ -37,15 +38,21 @@ def parse_args() -> argparse.Namespace:
         help="Read a mounted local path instead of downloading the image stream. May be repeated.",
     )
     parser.add_argument("--max-edge", type=int, default=2048)
-    parser.add_argument("--min-det-score", type=float, default=0.45)
+    parser.add_argument("--min-det-score", type=float, default=0.6)
     parser.add_argument("--sleep-seconds", type=float, default=0.0)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--verify-human", action="store_true", default=True, help="Use local Qwen crop verification (enabled by default); do not run alongside the main Qwen worker.")
+    parser.add_argument("--review-existing", action="store_true", help="Review only images with existing face detections (requires --verify-human).")
     parser.add_argument("--log-level", default="INFO")
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
+    if register_heif_opener is not None:
+        register_heif_opener()
+    if args.review_existing and not args.verify_human:
+        raise SystemExit("--review-existing requires --verify-human")
     logging.basicConfig(
         level=getattr(logging, args.log_level.upper(), logging.INFO),
         format="%(asctime)s %(levelname)s %(message)s",
@@ -64,6 +71,14 @@ def main() -> int:
         min_det_score=args.min_det_score,
         max_edge=args.max_edge,
     )
+    verifier = None
+    if args.verify_human:
+        from florence_worker import QwenMlxAnalyzer, DEFAULT_QWEN_MODEL_ID
+        verifier = QwenMlxAnalyzer(
+            model_id=DEFAULT_QWEN_MODEL_ID, model_path=None,
+            max_image_edge=2048, analysis_profile="balanced",
+        )
+        verifier.face_analyzer = analyzer
     scanned = 0
     processed = 0
     faces_total = 0
@@ -76,7 +91,9 @@ def main() -> int:
                 remaining = min(remaining, args.max_items - scanned)
                 if remaining <= 0:
                     break
-            jobs = client.list_face_backfill_jobs(limit=max(1, remaining), after_id=after_id)
+            jobs = client.list_face_backfill_jobs(
+                limit=max(1, remaining), after_id=after_id, with_faces=args.review_existing,
+            )
             if not jobs:
                 break
             for job in jobs:
@@ -85,9 +102,21 @@ def main() -> int:
                 image = None
                 try:
                     image = client.fetch_image(job["stream_url"], job.get("source_path"))
-                    faces = analyzer.analyze(image)
+                    if args.review_existing:
+                        original_faces = job["faces_json"]
+                        faces = verifier._verify_human_faces(image, original_faces, preserve_uncertain=True)
+                    else:
+                        faces = verifier._detect_faces(image) if verifier else analyzer.analyze(image)
+                    if faces is None:
+                        raise RuntimeError("Face verification failed; preserving existing detections.")
                     if not args.dry_run:
-                        client.submit_faces(job["id"], faces)
+                        if args.review_existing:
+                            accepted_ids = {face["id"] for face in faces}
+                            rejected = [face["id"] for face in original_faces if face["id"] not in accepted_ids]
+                            result = client.review_faces(job["id"], rejected) if rejected else {"removed": 0}
+                            logging.info("review removed=%d media=%s", result["removed"], job["id"])
+                        else:
+                            client.submit_faces(job["id"], faces)
                     processed += 1
                     faces_total += len(faces)
                     logging.info(
@@ -102,6 +131,9 @@ def main() -> int:
                 finally:
                     if image is not None:
                         image.close()
+                    if verifier:
+                        verifier.vision_cache.clear()
+                        verifier.release_memory(collect_python=True, empty_device=True)
                 if args.max_items and scanned >= args.max_items:
                     break
                 if args.sleep_seconds > 0:

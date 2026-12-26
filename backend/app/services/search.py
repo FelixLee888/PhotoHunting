@@ -16,6 +16,7 @@ from app.services.embeddings import build_embedding_provider, cosine_similarity
 from app.services.previews import preview_url_for_media
 from app.services.vector_store import VectorStore
 from app.services.search_intent import (
+    SCENE_PHRASE,
     animal_color_exclusions,
     animal_color_patterns,
     resolve_search,
@@ -114,33 +115,58 @@ class SearchService:
         return result
 
     @staticmethod
+    def _person_name_pattern(name: str) -> str:
+        # A saved label such as "Felix Mom" also accepts "Felix's Mom".
+        # Keep apostrophes within names (e.g. O'Neil) and word boundaries.
+        normalized = re.sub(r"(?<=\w)['’]s(?=\s|$)", "", name.strip(), flags=re.I)
+        parts = normalized.split()
+        return r"(?i)(?<!\w)" + r"(?:['’]s)?\s+".join(
+            re.escape(part) for part in parts
+        ) + r"(?!\w)"
+
+    @staticmethod
     def _detect_named_people(db: Session, query: str) -> list[tuple[str, str]]:
         query = (query or "").strip()
         if not query:
             return []
+        # "Jance in the ocean" describes a setting, even if another person
+        # happens to be named Ocean. Explicit "photos of Ocean" still matches.
+        query = SCENE_PHRASE.sub(" ", query)
         rows = db.execute(
             select(Person.id, Person.name).where(Person.name.is_not(None))
         ).all()
         matched: list[tuple[str, str]] = []
+        occupied: list[tuple[int, int]] = []
         for person_id, name in sorted(rows, key=lambda row: len(row[1] or ""), reverse=True):
             cleaned = (name or "").strip()
             if not cleaned:
                 continue
-            if re.search(r"(?i)(?<!\w)" + re.escape(cleaned) + r"(?!\w)", query):
+            spans = [
+                match.span()
+                for match in re.finditer(SearchService._person_name_pattern(cleaned), query)
+                if not any(
+                    match.start() < end and match.end() > start and match.span() != (start, end)
+                    for start, end in occupied
+                )
+            ]
+            if spans:
                 matched.append((person_id, cleaned))
+                # Identical spans may belong to multiple clusters with the same
+                # name; nested shorter names must not broaden the person filter.
+                occupied.extend(spans)
         return matched
 
     @staticmethod
     def _strip_person_names(query: str, names: list[str]) -> str:
         stripped = query or ""
         for name in sorted({name.strip() for name in names if name and name.strip()}, key=len, reverse=True):
-            stripped = re.sub(r"(?i)(?<!\w)" + re.escape(name) + r"(?!\w)", " ", stripped)
+            stripped = re.sub(SearchService._person_name_pattern(name), " ", stripped)
         stripped = re.sub(r"\s+", " ", stripped).strip(" ,.;:!?-")
         # Drop leading request words/prepositions left behind by the name
         # ("photos of Alice in Japan" -> "Japan", "Alice at the beach" -> "beach").
         stripped = re.sub(
             r"(?i)^(?:(?:and|or|in|at|from|on|by|near|with|of|for|showing|"
-            r"photo(?:s)?|picture(?:s)?|image(?:s)?|video(?:s)?|show|find|me|my)\b[\s,:-]*)+",
+            r"photo(?:s)?|picture(?:s)?|image(?:s)?|video(?:s)?|show|find|me|my|all|some|any|the|please)\b[\s,:-]*)+",
             "",
             stripped,
         ).strip(" ,.;:!?-")

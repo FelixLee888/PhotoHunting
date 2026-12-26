@@ -91,7 +91,7 @@ cd /Users/felixlee/workspace/PhotoHunting
   --dry-run --max-items 5
 ```
 
-Drop `--dry-run --max-items 5` for the full run. Do not process a huge backfill without watching backend/worker logs and database size; people UI lives under **Photos → People**. Details: [PEOPLE.md](PEOPLE.md).
+Pause the main Qwen worker between jobs before running this command: face backfill now loads Qwen for local human/nonhuman crop verification. Resume the worker afterward. Drop `--dry-run --max-items 5` for the full run. `--review-existing` instead reviews only existing face detections without changing surviving identities/names. Do not process a huge backfill without watching logs and database size; people UI lives under **Photos → People**. Details: [PEOPLE.md](PEOPLE.md).
 
 ## Historical NAS deployment pattern (not live)
 

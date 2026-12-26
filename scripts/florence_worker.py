@@ -363,11 +363,13 @@ class PhotoHuntingApiClient:
         self._request("POST", f"{self.api_base_url}/analysis/heartbeat/{self.worker_id}")
 
     def list_face_backfill_jobs(
-        self, *, limit: int = 100, after_id: str | None = None
+        self, *, limit: int = 100, after_id: str | None = None, with_faces: bool = False
     ) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"limit": limit}
         if after_id:
             params["after_id"] = after_id
+        if with_faces:
+            params["with_faces"] = "true"
         response = self._request(
             "GET",
             f"{self.api_base_url}/analysis/faces/pending",
@@ -382,6 +384,12 @@ class PhotoHuntingApiClient:
             json={"worker_id": self.worker_id, "faces_json": faces_json},
         )
         return dict(response.json())
+
+    def review_faces(self, media_id: str, rejected_face_ids: list[str]) -> dict[str, Any]:
+        return self._request(
+            "POST", f"{self.api_base_url}/analysis/faces/{media_id}/review",
+            json={"rejected_face_ids": rejected_face_ids},
+        ).json()
 
     def mapped_source_path(self, source_path: str) -> Path | None:
         for remote_root, local_root in self.source_path_maps:
@@ -942,7 +950,8 @@ class QwenMlxAnalyzer:
                 scene_json["visual_identification"] = scene_identification(identification)
             else:
                 scene_json["visual_identification_status"] = "caption_only"
-            faces_json = self._detect_faces(prepared_image)
+            # Keep original face detail, independently of VLM downsampling.
+            faces_json = self._detect_faces(image)
             payload = {
                 "caption_ai": caption,
                 "caption_dense": dense_caption or caption,
@@ -977,10 +986,45 @@ class QwenMlxAnalyzer:
                     from face_analysis import FaceAnalyzer
                 analyzer = FaceAnalyzer()
                 self.face_analyzer = analyzer
-            return analyzer.analyze(image)
+            return self._verify_human_faces(image, analyzer.analyze(image))
         except Exception:
             logging.exception("Local face analysis failed; leaving this image for the face backfill.")
             return None
+
+    def _verify_human_faces(
+        self, image: Image.Image, faces: list[dict[str, Any]], *, preserve_uncertain: bool = False,
+    ) -> list[dict[str, Any]]:
+        """SCRFD detects face-like art too; verify each crop, not the whole scene."""
+        accepted = []
+        width, height = image.size
+        with tempfile.TemporaryDirectory(prefix="photohunting-human-face-") as directory:
+            for index, face in enumerate(faces):
+                x, y, w, h = face["bbox"]
+                side = min(max(w * width, h * height) * 1.8, width, height)
+                left = min(max(0, (x + w / 2) * width - side / 2), width - side)
+                top = min(max(0, (y + h / 2) * height - side / 2), height - side)
+                crop = image.crop((round(left), round(top), round(left + side), round(top + side)))
+                try:
+                    crop.thumbnail((384, 384), LANCZOS_RESAMPLE)
+                    path = Path(directory) / f"face-{index}.jpg"
+                    crop.convert("RGB").save(path, quality=93)
+                    answer = self._ask(
+                        "Classify the central face in this crop. Reply HUMAN only for a photographic "
+                        "face of a real human. Reply NONHUMAN for a cartoon, comic, anime, drawing, "
+                        "painting, sculpture, statue, doll, toy, mascot, animal, or game character. "
+                        "Reply UNCERTAIN if too blurry or small to tell. Reply exactly one word: "
+                        "HUMAN, NONHUMAN, or UNCERTAIN.",
+                        path, max_tokens=12,
+                    )
+                finally:
+                    crop.close()
+                label = (answer or "").strip().upper().strip(" .!\"'")
+                if label == "HUMAN" or (label == "UNCERTAIN" and preserve_uncertain):
+                    accepted.append(face)
+                elif label not in {"NONHUMAN", "UNCERTAIN"}:
+                    raise RuntimeError(f"Invalid face verification response: {label[:80]}")
+        logging.info("Human face verification: accepted=%d rejected=%d", len(accepted), len(faces) - len(accepted))
+        return accepted
 
     def _format_prompt(self, question: str) -> str:
         # Some checkpoints (Qwen4 oQ4e-mtp) ship a Python chat renderer on the

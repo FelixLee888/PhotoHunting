@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.api.deps import settings_dependency
+from app.core.config import Settings
 from app.models import Person
 from app.schemas.people import (
     PeopleListResponse,
@@ -24,6 +28,21 @@ from app.services.people import (
 )
 
 router = APIRouter(prefix="/people", tags=["people"])
+
+
+@router.get("/{person_id}/preview")
+def person_preview(
+    person_id: str,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(settings_dependency),
+):
+    from app.services.face_previews import ensure_person_preview
+
+    _get_person_or_404(db, person_id)
+    path = ensure_person_preview(db, person_id, settings)
+    if path is None:
+        raise HTTPException(status_code=404, detail="No readable original photo for this person.")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, no-cache"})
 
 
 def _summary(person: Person) -> PersonSummary:
@@ -50,6 +69,7 @@ def _get_person_or_404(db: Session, person_id: str) -> Person:
 
 @router.get("", response_model=PeopleListResponse)
 def list_people(
+    sort: Literal["name", "popularity"] = Query(default="name"),
     named_only: bool = Query(default=False),
     include_unnamed: bool = Query(default=True),
     min_faces: int = Query(default=1, ge=1, le=1000),
@@ -76,6 +96,9 @@ def list_people(
         Person.created_at.asc(),
         Person.id.asc(),
     )
+    if sort == "popularity":
+        # Popularity counts distinct photos, not multiple face detections.
+        order_by = (Person.media_count.desc(), func.lower(Person.name).asc(), Person.id.asc())
     total = int(
         db.execute(select(func.count(Person.id)).where(*conditions)).scalar() or 0
     )
@@ -135,6 +158,8 @@ def rename_person(
     except OperationalError as exc:
         db.rollback()
         raise HTTPException(status_code=503, detail="Database is busy. Please retry shortly.") from exc
+    # Naming changes which clusters supply reference face examples.
+    invalidate_face_index(db)
     db.refresh(person)
     return _summary(person)
 

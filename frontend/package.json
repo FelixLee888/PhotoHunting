@@ -5,7 +5,8 @@
     "dev": "next dev",
     "build": "next build && node scripts/postexport-tv.mjs",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test:firework": "node scripts/test-firework.mjs"
   },
   "dependencies": {
     "leaflet": "^1.9.4",

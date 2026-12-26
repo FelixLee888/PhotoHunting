@@ -236,6 +236,41 @@ def test_black_in_real_place_name_is_preserved():
     assert intent.location == 'Black Rock'
 
 
+@pytest.mark.parametrize("scene", ["the sea", "the ocean", "a swimming pool", "the beach"])
+def test_generic_scene_is_subject_not_geography(scene):
+    intent = rule_intent(f"photo of Jance in {scene}", None, date(2026, 12, 25))
+    assert intent.location is None
+    assert "Jance" in intent.subject_query
+    assert scene.removeprefix("the ").removeprefix("a ") in intent.subject_query
+
+
+@pytest.mark.parametrize("location", [None, "the sea", "sea"])
+def test_model_cannot_drop_sea_scene_or_make_it_city(location):
+    _interpret.cache_clear()
+    response = Mock()
+    response.json.return_value = {
+        "output": __import__("json").dumps({"subject_query": "Jance", "location": location})
+    }
+    with patch("app.services.search_intent.httpx.post", return_value=response):
+        effective, intent, _, _ = resolve_search(
+            SearchRequest(query="photo of Jance in the sea"),
+            SimpleNamespace(search_intent_endpoint="http://127.0.0.1:8001/interpret"),
+        )
+    assert effective.city is None
+    assert intent.location is None
+    assert "sea" in intent.subject_query
+    assert ["sea", "seas", "ocean", "oceans", "seawater"] in effective._subject_groups
+
+
+def test_scene_and_named_location_both_survive():
+    intent = rule_intent("photo of Jance in the sea in Thailand", None, date(2026, 12, 25))
+    assert intent.location == "Thailand"
+    assert "sea" in intent.subject_query
+    for place in ["Red Sea", "Black Sea", "Ocean City", "Hong Kong"]:
+        intent = rule_intent(f"photo of Jance in {place}", None, date(2026, 12, 25))
+        assert intent.location == place
+
+
 @pytest.mark.parametrize('description',[
     'A gray cat on a white sofa.',
     'A woman holding a brown cat. She is wearing a white shirt.',

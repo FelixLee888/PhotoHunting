@@ -2,109 +2,177 @@
 <html lang="en">
 <head>
     <meta charset="utf-8" />
-    <meta
-        name="viewport"
-        content="width=1920, user-scalable=no"
-    />
-    <meta
-        name="description"
-        content="Photo Hunting TV mode for Samsung Tizen TVs"
-    />
+    <meta name="viewport" content="width=1920, user-scalable=no" />
+    <meta name="description" content="Photo Hunting TV launcher for Samsung Tizen TVs" />
     <title>Photo Hunting TV</title>
-    <link rel="stylesheet" type="text/css" href="css/style.css" />
-    <script src="js/main.js" defer></script>
+    <style>
+        html,
+        body {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            overflow: hidden;
+            background: #05070a;
+            color: #f5f7fb;
+            font-family: Arial, sans-serif;
+        }
+
+        .tv-launcher {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            background:
+                radial-gradient(circle at top left, rgba(124, 58, 237, 0.34), transparent 38%),
+                radial-gradient(circle at bottom right, rgba(59, 130, 246, 0.28), transparent 34%),
+                linear-gradient(135deg, #05070a, #111827 58%, #030712);
+        }
+
+        .tv-launcher-center {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 760px;
+            margin-left: -380px;
+            margin-top: -180px;
+            text-align: center;
+        }
+
+        .tv-launcher-logo {
+            width: 164px;
+            height: 164px;
+            display: block;
+            margin: 0 auto 28px;
+            border-radius: 36px;
+            box-shadow: 0 22px 60px rgba(0, 0, 0, 0.42);
+        }
+
+        .tv-launcher-eyebrow {
+            margin: 0 0 14px;
+            color: rgba(240, 244, 255, 0.7);
+            font-size: 22px;
+            letter-spacing: 0.36em;
+            text-transform: uppercase;
+        }
+
+        .tv-launcher-title {
+            margin: 0;
+            font-size: 68px;
+            line-height: 1.05;
+            font-weight: 700;
+        }
+
+        .tv-launcher-copy {
+            width: 640px;
+            margin: 18px auto 0;
+            color: rgba(240, 244, 255, 0.82);
+            font-size: 28px;
+            line-height: 1.45;
+        }
+
+        .tv-launcher-status {
+            margin-top: 34px;
+            color: #c7d2fe;
+            font-size: 24px;
+        }
+
+        .tv-launcher-help {
+            position: absolute;
+            left: 60px;
+            right: 60px;
+            bottom: 56px;
+            color: rgba(240, 244, 255, 0.56);
+            font-size: 20px;
+            text-align: center;
+        }
+
+        .tv-launcher-button {
+            display: inline-block;
+            min-width: 280px;
+            padding: 18px 28px;
+            border: 0;
+            border-radius: 999px;
+            background: linear-gradient(135deg, #8b5cf6, #ec4899);
+            color: #fff;
+            font-size: 24px;
+            font-weight: 700;
+        }
+
+        .hidden {
+            display: none;
+        }
+    </style>
 </head>
 <body>
-    <main class="tv-shell">
-        <div class="tv-backdrop" aria-hidden="true">
-            <img id="backdropImage" alt="" class="tv-backdrop-image" />
-            <div class="tv-backdrop-gradient"></div>
-        </div>
-
-        <header class="tv-topbar">
-            <div class="tv-brand">
-                <img src="photo_hunting_logo.png" alt="Photo Hunting" class="tv-brand-logo" />
-                <div class="tv-brand-copy">
-                    <p class="tv-eyebrow">Photo Hunting</p>
-                    <h1>TV Mode</h1>
-                </div>
-            </div>
-            <div class="tv-top-meta">
-                <span id="connectionLabel">Connecting to library…</span>
-                <span>Use arrows, OK and Back</span>
-            </div>
-        </header>
-
-        <section id="homeView" class="tv-home">
-            <section class="tv-hero-card">
-                <div class="tv-hero-copy">
-                    <p class="tv-eyebrow">Lean-back slideshow</p>
-                    <h2 id="heroTitle">Loading your memories…</h2>
-                    <p id="heroSubtitle">Preparing recent trips and photos.</p>
-                </div>
-                <div class="tv-hero-actions" id="heroActions"></div>
-            </section>
-
-            <p id="homeError" class="tv-error hidden" role="alert"></p>
-
-            <section class="tv-row-section">
-                <div class="tv-row-header">
-                    <div>
-                        <p class="tv-eyebrow">Trips</p>
-                        <h3>Recent trips</h3>
-                    </div>
-                    <p id="tripCountLabel">Loading…</p>
-                </div>
-                <div id="tripRow" class="tv-card-row"></div>
-            </section>
-
-            <section class="tv-row-section">
-                <div class="tv-row-header">
-                    <div>
-                        <p class="tv-eyebrow">Timeline</p>
-                        <h3>Recently added</h3>
-                    </div>
-                    <p id="photoCountLabel">Loading…</p>
-                </div>
-                <div id="photoRow" class="tv-photo-grid"></div>
-            </section>
-        </section>
-
-        <section id="viewer" class="tv-viewer hidden">
-            <button id="viewerClose" class="tv-viewer-close" type="button" data-action="viewer-close">
-                Back to TV home
-            </button>
-
-            <div id="viewerLoadingState" class="tv-loading-state hidden">
-                <p class="tv-eyebrow">Loading playlist</p>
-                <h2>Preparing your slideshow…</h2>
-            </div>
-
-            <p id="viewerError" class="tv-error hidden" role="alert"></p>
-
-            <div id="viewerStage" class="tv-viewer-stage hidden">
-                <img id="viewerImage" alt="" class="tv-viewer-image" />
-            </div>
-
-            <div id="viewerOverlay" class="tv-viewer-overlay hidden">
-                <div>
-                    <p id="viewerEyebrow" class="tv-eyebrow">Playlist</p>
-                    <h2 id="viewerTitle">Loading…</h2>
-                    <p id="viewerSubtitle">Please wait</p>
-                </div>
-                <div class="tv-viewer-status">
-                    <span id="viewerPosition">0 / 0</span>
-                    <button id="viewerTogglePlay" class="tv-auto-play-button" type="button" data-action="viewer-toggle-play">
-                        Pause
-                    </button>
-                </div>
-            </div>
-
-            <div id="viewerControls" class="tv-viewer-controls hidden">
-                <button class="tv-nav-button" type="button" data-action="viewer-prev">Previous</button>
-                <button class="tv-nav-button" type="button" data-action="viewer-next">Next</button>
+    <main class="tv-launcher">
+        <section class="tv-launcher-center">
+            <img src="photo_hunting_logo.png" alt="Photo Hunting" class="tv-launcher-logo" />
+            <p class="tv-launcher-eyebrow">Samsung TV</p>
+            <h1 class="tv-launcher-title">Photo Hunting TV</h1>
+            <p class="tv-launcher-copy" id="launcherCopy">
+                Opening your lean-back photo wall...
+            </p>
+            <div class="tv-launcher-status" id="launcherStatus">Connecting to 192.168.50.115</div>
+            <div id="launcherRetry" class="hidden" style="margin-top: 28px;">
+                <button type="button" class="tv-launcher-button" id="retryButton">Retry</button>
             </div>
         </section>
+        <p class="tv-launcher-help">
+            If your library does not open automatically, press OK to retry.
+        </p>
     </main>
+    <script>
+        (function () {
+            var targetUrl = "http://192.168.50.115:8000/tv/";
+            var statusNode = document.getElementById("launcherStatus");
+            var copyNode = document.getElementById("launcherCopy");
+            var retryWrap = document.getElementById("launcherRetry");
+            var retryButton = document.getElementById("retryButton");
+            var launched = false;
+
+            function openRemoteTv() {
+                if (launched) {
+                    return;
+                }
+                launched = true;
+                statusNode.textContent = "Opening TV mode...";
+                try {
+                    window.location.replace(targetUrl);
+                } catch (error) {
+                    launched = false;
+                    copyNode.textContent = "The TV app could not open the Photo Hunting page automatically.";
+                    statusNode.textContent = error && error.message ? error.message : "Unable to open Photo Hunting TV";
+                    retryWrap.className = "";
+                }
+            }
+
+            retryButton.onclick = function () {
+                launched = false;
+                retryWrap.className = "hidden";
+                copyNode.textContent = "Opening your lean-back photo wall...";
+                openRemoteTv();
+            };
+
+            document.addEventListener("keydown", function (event) {
+                var key = event.keyCode || event.which;
+                if (key === 13 || key === 415 || key === 10009 || key === 461) {
+                    openRemoteTv();
+                }
+            });
+
+            window.setTimeout(openRemoteTv, 300);
+            window.setTimeout(function () {
+                if (launched) {
+                    statusNode.textContent = "Still opening the TV page...";
+                }
+            }, 3500);
+            window.setTimeout(function () {
+                if (launched) {
+                    copyNode.textContent = "If the TV page still has not opened, press OK to retry.";
+                    retryWrap.className = "";
+                    launched = false;
+                }
+            }, 9000);
+        })();
+    </script>
 </body>
 </html>

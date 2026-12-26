@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { fetchLibraryStats, fetchMedia, fetchMediaYears, fetchRecentMedia, fetchAllTripSummaries, fetchWordCloud, mediaPreviewUrl, mediaStreamUrl, searchMedia } from "../lib/api";
-import type { SearchContext, LibraryStats, LibraryYear, MediaCard, MediaDetail, PersonSummary, TripSummary, WordCloudEntry } from "../lib/types";
+import { fetchLibraryStats, fetchMedia, fetchMediaYears, fetchRecentMedia, fetchAllTripSummaries, fetchWordCloud, mediaPreviewUrl, mediaStreamUrl, removeMediaPersonTag, searchMedia } from "../lib/api";
+import type { SearchContext, LibraryStats, LibraryYear, MediaCard, MediaDetail, MediaPersonTag, PersonSummary, TripSummary, WordCloudEntry } from "../lib/types";
 
 import { PhotoEditor } from "./PhotoEditor";
 import { PhotoActionDialog, type PhotoAction } from "./PhotoActionDialog";
@@ -51,6 +51,38 @@ function PhotoImage({ item, large = false, eager = false, onRatio }: { item: Med
   useEffect(() => setFailed(0), [item.id]);
   if (failed > 1) return <span className="phImageFallback"><Icon name={item.media_type === "video" ? "play" : "photos"} /><span>{item.media_type === "video" ? "Video preview unavailable" : "Photo unavailable"}</span></span>;
   return <img alt={item.caption || item.filename} src={failed ? item.media_type === "video" ? mediaPreviewUrl(item.id) : mediaStreamUrl(item.id) : large ? mediaPreviewUrl(item.id, "tv") : item.thumbnail_url || mediaPreviewUrl(item.id)} loading={eager ? "eager" : "lazy"} decoding="async" onError={() => setFailed((n) => n + 1)} onLoad={(event) => { const image = event.currentTarget; if (image.naturalHeight) onRatio?.(image.naturalWidth / image.naturalHeight); }} />;
+}
+
+function FaceTaggedPhoto({ item, people, showTags, disabled, onRemove }: {
+  item: MediaCard; people: MediaPersonTag[]; showTags: boolean; disabled: boolean;
+  onRemove: (personId: string, name: string, faceId: string) => void;
+}) {
+  const surface = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [ratio, setRatio] = useState(0);
+  useEffect(() => {
+    if (!surface.current) return;
+    const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }));
+    observer.observe(surface.current);
+    return () => observer.disconnect();
+  }, []);
+  // Match object-fit:contain's actual image rectangle, excluding letterboxing.
+  // Observing the surface also keeps the boxes aligned on zoom and resize.
+  const width = ratio ? Math.min(size.width, size.height * ratio) : 0;
+  const height = ratio ? width / ratio : 0;
+  return <div className="phTaggedPhotoSurface" ref={surface}>
+    <PhotoImage item={item} large eager onRatio={setRatio} />
+    {showTags && width > 0 && <div className="phFaceOverlay" aria-label="Face tags" style={{ left: (size.width - width) / 2, top: (size.height - height) / 2, width, height }}>
+      {people.flatMap((person) => (person.faces ?? []).map((face) => {
+        const [x, y, w, h] = face.bbox;
+        if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) return null;
+        const name = person.name || "Unnamed person";
+        return <div key={face.id} className={`phFaceTag ${x > .6 ? "phFaceTagRight" : ""} ${y < .08 ? "phFaceTagBelow" : ""}`} style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` }}>
+          <div className="phFaceTagLabel"><span title={name}>{name}</span><button type="button" disabled={disabled} aria-label={`Remove ${name} face tag from this photo`} title={`Remove ${name} tag`} onClick={(event) => { event.stopPropagation(); onRemove(person.id, name, face.id); }}>×</button></div>
+        </div>;
+      }))}
+    </div>}
+  </div>;
 }
 
 type DayGroup = { key: string; month: string; label: string; place: string; items: MediaCard[] };
@@ -159,14 +191,37 @@ function PhotoViewer({ items: initialItems, initialId, story, title: initialTitl
   const albumIndex = albums.findIndex((entry) => entry.trip_name === album);
   const [playing, setPlaying] = useState(story);
   const [info, setInfo] = useState(false);
+  const [showTags, setShowTags] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [moreActions, setMoreActions] = useState(false);
   const [detail, setDetail] = useState<MediaDetail | null>(null);
   const [detailError, setDetailError] = useState("");
+  const [removingPerson, setRemovingPerson] = useState("");
+  const [personNotice, setPersonNotice] = useState("");
+  const [personError, setPersonError] = useState("");
   const ref = useRef<HTMLDivElement>(null);
   const touchX = useRef<number | null>(null);
   const current = selected ?? index;
   const item = items[current];
+  const activeMediaId = useRef(item.id);
+  activeMediaId.current = item.id;
+  const currentDetail = detail?.id === item.id ? detail : null;
+  const taggedPeople = currentDetail?.tagged_people ?? [];
+  const removePersonTag = async (personId: string, name: string, faceId?: string) => {
+    setPlaying(false);
+    if (removingPerson || !window.confirm(`Remove ${faceId ? "this face tag for" : "all tags for"} ${name} from this photo only? Their other photos and saved name will not change.`)) return;
+    const mediaId = item.id;
+    setRemovingPerson(personId); setPersonError(""); setPersonNotice("");
+    try {
+      const people = await removeMediaPersonTag(mediaId, personId, faceId);
+      setDetail((old) => old?.id === mediaId ? { ...old, tagged_people: people } : old);
+      if (activeMediaId.current === mediaId) setPersonNotice(`${name}'s tag removed from this photo.`);
+    } catch (error) {
+      if (activeMediaId.current === mediaId) setPersonError(errorMessage(error));
+    } finally {
+      if (activeMediaId.current === mediaId) setRemovingPerson("");
+    }
+  };
   useEffect(() => { setZoom(1); setMoreActions(false); }, [item.id]);
   const move = useCallback((delta: number) => {
     const next = Math.max(0, Math.min(items.length - 1, current + delta));
@@ -192,8 +247,8 @@ function PhotoViewer({ items: initialItems, initialId, story, title: initialTitl
     return () => { document.body.style.overflow = previousOverflow; previousFocus?.focus(); };
   }, []);
   useEffect(() => {
-    const controller = new AbortController(); setDetail(null); setDetailError("");
-    fetchMedia(item.id, controller.signal).then(setDetail).catch((error) => { if (!controller.signal.aborted) setDetailError(errorMessage(error)); });
+    const controller = new AbortController(); setDetail(null); setDetailError(""); setRemovingPerson(""); setPersonNotice(""); setPersonError("");
+    fetchMedia(item.id, controller.signal).then((value) => { if (!controller.signal.aborted) setDetail(value); }).catch((error) => { if (!controller.signal.aborted) setDetailError(errorMessage(error)); });
     return () => controller.abort();
   }, [item.id]);
   useEffect(() => {
@@ -203,7 +258,7 @@ function PhotoViewer({ items: initialItems, initialId, story, title: initialTitl
   const nextAlbum = albumIndex >= 0 ? albums[albumIndex + 1]?.trip_name : undefined;
   useEffect(() => {
     if (clock.current.id !== items[index].id) clock.current = { id: items[index].id, left: 6000 };
-    if (!playing || info || showOverview || browsing || item.media_type === "video") return;
+    if (!playing || info || showTags || showOverview || browsing || item.media_type === "video") return;
     const start = performance.now();
     const timer = window.setTimeout(() => {
       if (index < items.length - 1) move(1);
@@ -215,13 +270,15 @@ function PhotoViewer({ items: initialItems, initialId, story, title: initialTitl
       window.clearTimeout(timer);
       clock.current.left = Math.max(0, clock.current.left - (performance.now() - start));
     };
-  }, [playing, info, showOverview, browsing, item.media_type, index, items, move, hasMorePhotos, albumError, nextAlbum]);
+  }, [playing, info, showTags, showOverview, browsing, item.media_type, index, items, move, hasMorePhotos, albumError, nextAlbum]);
   const inGrid = showOverview && !browsing;
   function renderStage() {
     return <div className="phViewerStage" onTouchStart={(event) => {
+      if ((event.target as HTMLElement).closest("button")) { touchX.current = touchY.current = null; return; }
       touchX.current = event.touches[0].clientX;
       touchY.current = event.touches[0].clientY;
     }} onTouchEnd={(event) => {
+      if (touchX.current === null) return;
       const touch = event.changedTouches[0];
       const dx = touch.clientX - (touchX.current ?? touch.clientX);
       const dy = touch.clientY - (touchY.current ?? touch.clientY);
@@ -230,7 +287,13 @@ function PhotoViewer({ items: initialItems, initialId, story, title: initialTitl
     }}>
       {adjacent(-1)}
       <button className="phViewerArrow previous" type="button" disabled={current === 0} onClick={() => move(-1)} aria-label="Previous photo"><Icon name="left" /></button>
-      <div className={`phViewerFrame ${zoom > 1 ? "phZoomed" : ""}`} style={{"--ph-zoom":zoom} as CSSProperties}><div className="phFrameCaption"><strong>{labelDate(item.date_taken)}</strong><span>{location(item)}</span></div>{item.media_type === "video" ? <video key={item.id} controls playsInline preload="metadata" src={mediaStreamUrl(item.id)} poster={item.thumbnail_url || mediaPreviewUrl(item.id)} /> : <PhotoImage key={item.id} item={item} large eager />}</div>
+      <div className={`phViewerFrame ${zoom > 1 ? "phZoomed" : ""}`} style={{"--ph-zoom":zoom} as CSSProperties}><div className="phFrameCaption"><strong>{labelDate(item.date_taken)}</strong><span>{location(item)}</span></div>{item.media_type === "video" ? <video key={item.id} controls playsInline preload="metadata" src={mediaStreamUrl(item.id)} poster={item.thumbnail_url || mediaPreviewUrl(item.id)} /> : <FaceTaggedPhoto key={item.id} item={item} people={taggedPeople} showTags={showTags} disabled={Boolean(removingPerson) || inTrash} onRemove={(personId, name, faceId) => void removePersonTag(personId, name, faceId)} />}</div>
+      {item.media_type === "image" && <div className="phFaceTagTools" onTouchStart={(event) => event.stopPropagation()} onTouchEnd={(event) => event.stopPropagation()}>
+        <button className="phTextButton" type="button" aria-pressed={showTags} onClick={() => { setShowTags(!showTags); setPlaying(false); }}><Icon name="people" />{showTags ? "Hide tags" : "Show tags"}</button>
+        {showTags && !taggedPeople.length && <p role="status">{detailError ? "Face tags could not be loaded." : !currentDetail ? "Loading tags…" : currentDetail.faces_processed_at ? "No face tags on this photo." : "Face analysis pending for this photo."}</p>}
+        {personError ? <p role="alert">{personError}</p> : personNotice ? <p role="status">{personNotice}</p> : null}
+      </div>}
+      {currentDetail && item.media_type === "image" && <button className="phPhotoPeopleSummary" type="button" aria-label="View tagged people and manage tags" onClick={() => { setInfo(true); setPlaying(false); }}><Icon name="people" /><span>{taggedPeople.length ? taggedPeople.map((person) => person.name || "Unnamed person").join(", ") : currentDetail.faces_processed_at ? "People: no tags" : "People: analysis pending"}</span></button>}
       <button className="phViewerArrow next" type="button" disabled={current === items.length - 1} onClick={() => move(1)} aria-label="Next photo"><Icon name="right" /></button>
       {adjacent(1)}
     </div>;
@@ -292,7 +355,15 @@ function PhotoViewer({ items: initialItems, initialId, story, title: initialTitl
     </div>
     {browsing && renderStage()}
     {albumError && <div role="alert" className="phNotice"><span>{albumError}</span><button className="phTextButton" type="button" onClick={() => failedAlbum ? void switchAlbum(failedAlbum) : void loadMorePhotos()}>Retry</button></div>}
-    {info ? <aside className="phViewerInfo"><h2>Photo details</h2><p>{detail?.caption_ai || detail?.caption || item.caption}</p><dl><dt>Date</dt><dd>{labelDate(item.date_taken)}</dd>{location(item) ? <><dt>Place</dt><dd>{location(item)}</dd></> : null}<dt>Filename</dt><dd>{item.filename}</dd>{item.trip_name ? <><dt>Album</dt><dd>{cleanTrip(item.trip_name)}</dd></> : null}{detail?.metadata_json?.camera_model ? <><dt>Camera</dt><dd>{String(detail.metadata_json.camera_model)}</dd></> : null}</dl>{detailError ? <p role="alert">Details could not be loaded. {detailError}</p> : null}<div className="phTagList">{(detail?.tags_json?.length ? detail.tags_json : item.tags).slice(0, 18).map((tag) => <button type="button" key={tag} onClick={() => onSearchTag(tag)}>{tag}</button>)}</div></aside> : null}
+    {info ? <aside className="phViewerInfo"><h2>Photo details</h2>
+      <section className="phPhotoPeople" aria-labelledby="ph-photo-people-title">
+        <h3 id="ph-photo-people-title">People in this photo</h3>
+        {!currentDetail && !detailError ? <p role="status">Loading people…</p> : currentDetail && !taggedPeople.length ? <p>{!currentDetail.faces_processed_at && item.media_type === "image" ? "Face analysis has not run for this photo yet. Names and Remove tag controls will appear after faces are detected and matched. Reopen this photo after analysis completes to refresh its tags." : "No people tagged in this photo. Remove tag is available only for existing people tags."}</p> : null}
+        {taggedPeople.length > 0 && <><p>Remove a tag if someone was identified incorrectly. Only this photo is affected.</p><ul>{taggedPeople.map((person) => <li key={person.id}><Icon name="people" /><span>{person.name || "Unnamed person"}</span><button className="phTextButton" type="button" disabled={Boolean(removingPerson) || inTrash} aria-label={`Remove ${person.name || "unnamed person"} tag from this photo`} onClick={() => void removePersonTag(person.id, person.name || "Unnamed person")}>{removingPerson === person.id ? "Removing…" : "Remove tag"}</button></li>)}</ul></>}
+        {personError && <p role="alert">{personError}</p>}
+        {personNotice && <p role="status">{personNotice}</p>}
+      </section>
+      <p>{currentDetail?.caption_ai || currentDetail?.caption || item.caption}</p><dl><dt>Date</dt><dd>{labelDate(item.date_taken)}</dd>{location(item) ? <><dt>Place</dt><dd>{location(item)}</dd></> : null}<dt>Filename</dt><dd>{item.filename}</dd>{item.trip_name ? <><dt>Album</dt><dd>{cleanTrip(item.trip_name)}</dd></> : null}{currentDetail?.metadata_json?.camera_model ? <><dt>Camera</dt><dd>{String(currentDetail.metadata_json.camera_model)}</dd></> : null}</dl>{detailError ? <p role="alert">Details could not be loaded. {detailError}</p> : null}<div className="phTagList">{(currentDetail?.tags_json?.length ? currentDetail.tags_json : item.tags).slice(0, 18).map((tag) => <button type="button" key={tag} onClick={() => onSearchTag(tag)}>{tag}</button>)}</div></aside> : null}
     {!browsing && <footer className="phViewerFooter">
     <div className="phAlbumTools">
       <button className="phTextButton" type="button" aria-expanded={showOverview} onClick={() => { scrollToGrid(!showOverview); }}><Icon name={showOverview ? "play" : "grid"} />{showOverview ? "Back to slideshow" : "All album photos"}</button>
@@ -302,7 +373,7 @@ function PhotoViewer({ items: initialItems, initialId, story, title: initialTitl
   </div>;
 }
 
-export function PhotosLibrary({ initialSection = "photos" }: { initialSection?: Section }) {
+export function PhotosLibrary({ initialSection = "photos", initialMediaType = "" }: { initialSection?: Section; initialMediaType?: string }) {
   const [authEnabled, setAuthEnabled] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -324,12 +395,8 @@ export function PhotosLibrary({ initialSection = "photos" }: { initialSection?: 
     if (id) { const controller = new AbortController(); fetchMedia(id, controller.signal).then(photo => setViewer({items:[photo], id:photo.id, story:false, title:"Shared photo"})).catch(e => { if (!controller.signal.aborted) setActionNotice(errorMessage(e)); }); return () => controller.abort(); }
   }, []);
   const [section, setSection] = useState<Section>(initialSection);
-  useEffect(() => {
-    const path = section === "tags" ? "/explore/?view=word-cloud" : "/";
-    window.history.replaceState(window.history.state, "", path);
-  }, [section]);
   useEffect(() => { setChosen([]); selectionAnchor.current = null; }, [section]);
-  const [criteria, setCriteria] = useState<Criteria>(initialCriteria);
+  const [criteria, setCriteria] = useState<Criteria>({ ...initialCriteria, mediaType: initialMediaType });
   const [draft, setDraft] = useState("");
   const [items, setItems] = useState<MediaCard[]>([]);
   const [stats, setStats] = useState<LibraryStats | null>(null);
@@ -377,6 +444,48 @@ export function PhotosLibrary({ initialSection = "photos" }: { initialSection?: 
   const memoryController = useRef<AbortController | null>(null);
   const favouriteIds = useMemo(() => new Set(favourites.map((item) => item.id)), [favourites]);
   const filtered = Boolean(criteria.query || criteria.personIds.length || criteria.mediaType || criteria.dateFrom || criteria.dateTo || criteria.country || criteria.trip);
+
+  const historyReady = useRef(false);
+  const restoringHistory = useRef(false);
+  const [historyRevision, setHistoryRevision] = useState(0);
+  useEffect(() => {
+    const restore = (event: PopStateEvent) => {
+      const saved = event.state?.photoLibrary;
+      if (!saved) return;
+      restoringHistory.current = true;
+      setHistoryRevision(value => value + 1);
+      setSection(saved.section);
+      setCriteria(saved.criteria);
+      setDraft(saved.criteria.query);
+      setUserAlbum(saved.userAlbum);
+      setViewer(null);
+      setPanel(null);
+      setFiltersOpen(false);
+    };
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+  useEffect(() => {
+    if (restoringHistory.current) {
+      restoringHistory.current = false;
+      return;
+    }
+    const path = section === "photos"
+      ? criteria.mediaType === "video" ? "/videos/" : "/"
+      : section === "tags" ? "/explore/"
+      : section === "custom" ? "/albums/" : `/${section}/`;
+    const snapshot = { section, criteria, userAlbum };
+    const state = { ...window.history.state, photoLibrary: snapshot };
+    if (!historyReady.current) {
+      historyReady.current = true;
+      // Keep shared-photo and other query parameters on initial load.
+      window.history.replaceState(state, "", window.location.href);
+    } else if (window.location.pathname !== path) {
+      window.history.pushState(state, "", path);
+    } else {
+      window.history.replaceState(state, "", window.location.href);
+    }
+  }, [section, criteria, userAlbum, historyRevision]);
 
   useEffect(() => {
     try {
@@ -481,11 +590,12 @@ export function PhotosLibrary({ initialSection = "photos" }: { initialSection?: 
     selectionAnchor.current = photo.id;
   };
   const completeAction = (action: PhotoAction, ids: string[]) => {
-    if (action === "trash" || action === "restore") {
+    if (action === "trash" || action === "restore" || action === "permanent_delete") {
       setItems(old => old.filter(p => !ids.includes(p.id))); setFavourites(old => old.filter(p => !ids.includes(p.id))); setViewer(null); setChosen([]);
       setUndoIds(action === "trash" ? ids : []);
+      if (action === "permanent_delete") setCriteria(old => ({ ...old, offset: 0 }));
     }
-    setActionNotice(action === "trash" ? "Moved to Bin" : action === "restore" ? "Restored to library" : "Added to album");
+    setActionNotice(action === "trash" ? "Moved to Bin" : action === "restore" ? "Restored to library" : action === "permanent_delete" ? `${ids.length} item${ids.length === 1 ? "" : "s"} permanently deleted from disk` : "Added to album");
     setRetry(n => n + 1);
   };
   const openItem = (item: MediaCard) => setViewer({ items: visible, id: item.id, story: false, title: criteria.trip ? cleanTrip(criteria.trip) : "" });
@@ -547,11 +657,24 @@ export function PhotosLibrary({ initialSection = "photos" }: { initialSection?: 
     </div>}
     <aside className={`phSidebar ${panel === "nav" ? "open" : ""}`} aria-label="Library navigation">
       {mobile && <div className="phDrawerTitle">Photo Hunting<button className="phIconButton" aria-label="Close menu" onClick={() => setPanel(null)}><Icon name="close" /></button></div>}
-      <nav onClick={(event) => { if ((event.target as HTMLElement).closest("button,a")) { setPanel(null); setFiltersOpen(false); mainRef.current?.scrollTo({top:0}); } }}><button type="button" className={section === "photos" && !criteria.mediaType ? "phNavItem selected" : "phNavItem"} onClick={reset} title="Photos"><Icon name="photos" /><span>Photos</span></button><button type="button" className={`phNavItem ${section === "memories" ? "selected" : ""}`} onClick={() => setSection("memories")} title="Memories"><Icon name="spark" /><span>Memories</span></button><div className="phNavDivider" /><p className="phNavCaption">Collections</p><button type="button" className={`phNavItem ${section === "albums" ? "selected" : ""}`} onClick={() => setSection("albums")} title="Albums"><Icon name="albums" /><span>Albums</span></button><button type="button" className={`phNavItem ${section === "favourites" ? "selected" : ""}`} onClick={() => setSection("favourites")} title="Favourites saved in this browser"><Icon name="star" /><span>Favourites</span></button><a className="phNavItem" href="/map/" title="Places"><Icon name="pin" /><span>Places</span></a><button type="button" className={`phNavItem ${section === "photos" && criteria.mediaType === "video" ? "selected" : ""}`} onClick={() => { setDraft(""); setCriteria({ ...initialCriteria, mediaType: "video" }); setSection("photos"); }} title="Videos"><Icon name="play" /><span>Videos</span></button><button type="button" className={`phNavItem ${section === "tags" ? "selected" : ""}`} onClick={() => setSection("tags")} title="Explore tags"><Icon name="search" /><span>Explore tags</span></button><button type="button" className={`phNavItem ${section === "people" ? "selected" : ""}`} onClick={() => setSection("people")} title="People"><Icon name="people" /><span>People</span></button><button type="button" className={`phNavItem ${section === "trash" ? "selected" : ""}`} onClick={() => { setItems([]); setLoading(true); setCriteria(initialCriteria); setSection("trash"); }} title="Bin"><Icon name="trash" /><span>Bin</span></button><a className="phNavItem" href="/tv" title="TV slideshow"><Icon name="tv" /><span>TV slideshow</span></a>{authEnabled && <a className="phNavItem" href="/auth/account" title="Account security"><Icon name="info" /><span>Account & sign out</span></a>}</nav><div className="phLibraryFooter"><div className="phNavDivider" /><Icon name="photos" /><strong>{stats ? count.format(stats.indexed_media) : "Your"} memories</strong><span>On your own photo drives</span><a href="/advanced/">Open advanced explorer</a></div></aside>
+      <nav onClick={(event) => { if ((event.target as HTMLElement).closest("button,a")) { setPanel(null); setFiltersOpen(false); mainRef.current?.scrollTo({top:0}); } }}>
+        <button type="button" className={section === "photos" && !criteria.mediaType ? "phNavItem selected" : "phNavItem"} onClick={reset} title="Photos"><Icon name="photos" /><span>Photos</span></button>
+        <button type="button" className={`phNavItem ${section === "memories" ? "selected" : ""}`} onClick={() => setSection("memories")} title="Memories"><Icon name="spark" /><span>Memories</span></button>
+        <div className="phNavDivider" /><p className="phNavCaption">Collections</p>
+        <button type="button" className={`phNavItem ${section === "albums" ? "selected" : ""}`} onClick={() => setSection("albums")} title="Albums"><Icon name="albums" /><span>Albums</span></button>
+        <button type="button" className={`phNavItem ${section === "favourites" ? "selected" : ""}`} onClick={() => setSection("favourites")} title="Favourites saved in this browser"><Icon name="star" /><span>Favourites</span></button>
+        <a className="phNavItem" href="/places/" title="Places"><Icon name="pin" /><span>Places</span></a>
+        <button type="button" className={`phNavItem ${section === "photos" && criteria.mediaType === "video" ? "selected" : ""}`} onClick={() => { setDraft(""); setCriteria({ ...initialCriteria, mediaType: "video" }); setSection("photos"); }} title="Videos"><Icon name="play" /><span>Videos</span></button>
+        <button type="button" className={`phNavItem ${section === "tags" ? "selected" : ""}`} onClick={() => setSection("tags")} title="Explore tags"><Icon name="search" /><span>Explore tags</span></button>
+        <button type="button" className={`phNavItem ${section === "people" ? "selected" : ""}`} onClick={() => setSection("people")} title="People"><Icon name="people" /><span>People</span></button>
+        <button type="button" className={`phNavItem ${section === "trash" ? "selected" : ""}`} onClick={() => { setItems([]); setLoading(true); setCriteria(initialCriteria); setSection("trash"); }} title="Bin"><Icon name="trash" /><span>Bin</span></button>
+        <a className="phNavItem" href="/tv" title="TV slideshow"><Icon name="tv" /><span>TV slideshow</span></a>
+        {authEnabled && <a className="phNavItem" href="/auth/account" title="Account security"><Icon name="info" /><span>Account & sign out</span></a>}
+      </nav><div className="phLibraryFooter"><div className="phNavDivider" /><Icon name="photos" /><strong>{stats ? count.format(stats.indexed_media) : "Your"} memories</strong><span>On your own photo drives</span><a href="/advanced/">Open advanced explorer</a></div></aside>
     <main id="photo-library" className="phMain" inert={panel === "nav" || panel === "options"} onScroll={onTimelineScroll} ref={mainRef}>
       {filtersOpen ? <form className="phFilters" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); const values = new FormData(event.currentTarget); update({ mediaType: String(values.get("mediaType") || ""), dateFrom: String(values.get("dateFrom") || ""), dateTo: String(values.get("dateTo") || ""), country: String(values.get("country") || "") }); setFiltersOpen(false); setPanel(null); }}><h2>Find a memory</h2><div><label>Type<select name="mediaType" defaultValue={criteria.mediaType}><option value="">Photos & videos</option><option value="image">Photos</option><option value="video">Videos</option></select></label><label>From<input type="date" name="dateFrom" defaultValue={criteria.dateFrom} /></label><label>To<input type="date" name="dateTo" defaultValue={criteria.dateTo} /></label><label>Country<input name="country" placeholder="Any country" defaultValue={criteria.country} /></label></div><footer><button className="phTextButton" type="button" onClick={reset}>Reset filters</button><button className="phPrimaryButton" type="submit">Show results</button></footer></form> : null}
       {section === "photos" && !filtered && trips.length > 0 ? <section className="phMemories" aria-label="Featured memories"><div className="phMemoryTrack" ref={storyRef}>{trips.slice(0, 10).map((trip) => <button className="phMemoryCard" key={trip.trip_name} type="button" onClick={() => openMemory(trip)} aria-label={`Play memory: ${cleanTrip(trip.trip_name)}`} disabled={Boolean(memoryLoading)}>{trip.cover ? <PhotoImage item={trip.cover} eager /> : null}<span className="phMemoryGradient" /><span className="phMemoryText"><strong>{memoryLoading === trip.trip_name ? "Opening memory…" : cleanTrip(trip.trip_name)}</strong><small>{labelDate(trip.latest_date, { month: "long", year: "numeric" })}</small></span><span className="phMemoryPlay"><Icon name="play" /></span></button>)}</div><button className="phMemoryNext phIconButton" type="button" aria-label="More memories" onClick={() => storyRef.current?.scrollBy({ left: mobile ? (storyRef.current?.clientWidth || 0) + 16 : 580, behavior: "smooth" })}><Icon name="right" /></button></section> : null}
-      <div className={`phLibraryHeading ${home ? "phHomeHeading" : ""}`}><div><h1>{pageTitle}</h1><p>{section === "people" ? "Name faces to search photos by person. Names stay on this device." : section === "trash" ? "Restore items at any time. Originals stay on your photo drives." : section === "custom" ? "Your selected moments, together" : section === "tags" ? "Discover the people, places and details in your photos" : section === "favourites" ? "Saved on this browser" : showCollection ? `${count.format(trips.length)} trips and moments from your library` : (criteria.query || criteria.personIds.length) && total !== null ? `${count.format(total)} matches` : criteria.trip ? "A little trip down memory lane" : stats ? `${count.format(stats.indexed_images)} photos · ${count.format(stats.indexed_videos)} videos` : "Your memories, together"}</p></div><div className="phViewOptions">{["photos","custom","trash","favourites"].includes(section) && <button className="phTextButton" type="button" onClick={() => { if (visible.length) setChosen(visible.slice(0,200)); }}>Select photos</button>}{filtered && section !== "tags" && section !== "people" ? <button className="phTextButton" type="button" onClick={reset}>Clear filters</button> : null}{!showCollection && !(["tags", "people", "trash", "custom"].includes(section)) ? <><button className="phIconButton" type="button" aria-label={compact ? "Larger photos" : "Smaller photos"} title={compact ? "Larger photos" : "Smaller photos"} aria-pressed={compact} onClick={() => setCompact((value) => !value)}><Icon name="grid" /></button>{(criteria.query || criteria.personIds.length) && section === "photos" ? <label className="phDateJump"><span className="srOnly">Sort search results</span><select aria-label="Sort search results" value={criteria.sort} onChange={(event) => update({ sort: event.target.value as Criteria["sort"] })}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="relevance">Relevance</option></select></label> : null}<label className="phDateJump"><Icon name="clock" /><span className="srOnly">Jump to year</span><select aria-label="Jump to year" value={criteria.dateFrom && criteria.dateFrom.slice(0, 4) === criteria.dateTo.slice(0, 4) ? criteria.dateFrom.slice(0, 4) : ""} onChange={(event) => { if (event.target.value) selectYear(Number(event.target.value)); else update({ dateFrom: "", dateTo: "" }); }}><option value="">All dates</option>{years.map((year) => <option key={year.year} value={year.year}>{year.year}</option>)}</select></label></> : null}</div></div>
+      <div className={`phLibraryHeading ${home ? "phHomeHeading" : ""}`}><div><h1>{pageTitle}</h1><p>{section === "people" ? "Name faces to search photos by person. Names stay on this device." : section === "trash" ? "Select items to restore them or permanently delete their originals from disk. Permanent deletion cannot be undone." : section === "custom" ? "Your selected moments, together" : section === "tags" ? "Discover the people, places and details in your photos" : section === "favourites" ? "Saved on this browser" : showCollection ? `${count.format(trips.length)} trips and moments from your library` : (criteria.query || criteria.personIds.length) && total !== null ? `${count.format(total)} matches` : criteria.trip ? "A little trip down memory lane" : stats ? `${count.format(stats.indexed_images)} photos · ${count.format(stats.indexed_videos)} videos` : "Your memories, together"}</p></div><div className="phViewOptions">{["photos","custom","trash","favourites"].includes(section) && <button className="phTextButton" type="button" onClick={() => { if (visible.length) setChosen(visible.slice(0,200)); }}>Select photos</button>}{filtered && section !== "tags" && section !== "people" ? <button className="phTextButton" type="button" onClick={reset}>Clear filters</button> : null}{!showCollection && !(["tags", "people", "trash", "custom"].includes(section)) ? <><button className="phIconButton" type="button" aria-label={compact ? "Larger photos" : "Smaller photos"} title={compact ? "Larger photos" : "Smaller photos"} aria-pressed={compact} onClick={() => setCompact((value) => !value)}><Icon name="grid" /></button>{(criteria.query || criteria.personIds.length) && section === "photos" ? <label className="phDateJump"><span className="srOnly">Sort search results</span><select aria-label="Sort search results" value={criteria.sort} onChange={(event) => update({ sort: event.target.value as Criteria["sort"] })}><option value="newest">Newest first</option><option value="oldest">Oldest first</option><option value="relevance">Relevance</option></select></label> : null}<label className="phDateJump"><Icon name="clock" /><span className="srOnly">Jump to year</span><select aria-label="Jump to year" value={criteria.dateFrom && criteria.dateFrom.slice(0, 4) === criteria.dateTo.slice(0, 4) ? criteria.dateFrom.slice(0, 4) : ""} onChange={(event) => { if (event.target.value) selectYear(Number(event.target.value)); else update({ dateFrom: "", dateTo: "" }); }}><option value="">All dates</option>{years.map((year) => <option key={year.year} value={year.year}>{year.year}</option>)}</select></label></> : null}</div></div>
       {filtered && section !== "tags" && section !== "people" ? <div className="phFilterChips">{criteria.query ? <button type="button" onClick={() => { setDraft(""); update({ query: "" }); }}>“{criteria.query}” <Icon name="close" /></button> : null}{criteria.personIds.length ? <button type="button" onClick={() => update({ personIds: [], personLabel: "" })}>{criteria.personLabel || "Person"} <Icon name="close" /></button> : null}{criteria.trip ? <button type="button" onClick={() => update({ trip: "" })}>{cleanTrip(criteria.trip)} <Icon name="close" /></button> : null}{criteria.dateFrom || criteria.dateTo ? <button type="button" onClick={() => update({ dateFrom: "", dateTo: "" })}>{criteria.dateFrom || "Any date"} – {criteria.dateTo || "Now"} <Icon name="close" /></button> : null}{criteria.country ? <button type="button" onClick={() => update({ country: "" })}>{criteria.country} <Icon name="close" /></button> : null}{criteria.mediaType ? <button type="button" onClick={() => update({ mediaType: "" })}>{criteria.mediaType === "image" ? "Photos" : "Videos"} <Icon name="close" /></button> : null}</div> : null}
       {error || (showCollection && metadataError) ? <div className="phNotice" role="alert"><Icon name="info" /><span>{error || metadataError}</span><button type="button" className="phTextButton" onClick={() => setRetry((n) => n + 1)}>Try again</button></div> : null}
       {section === "people" ? <PeopleExplorer onShowPhotos={showPersonPhotos} /> : section === "tags" ? <TagExplorer onSearch={word => { setCriteria(initialCriteria); runSearch(word); }} onOpen={(photo, photos) => setViewer({ items: photos, id: photo.id, story: false, title: "Explore tags" })} /> : showCollection ? <>{userAlbums.length > 0 && <section className="phUserAlbums" aria-label="Your albums"><h2>Your albums</h2>{userAlbums.map(album => <button className="phUserAlbum" key={album.id} type="button" onClick={() => { setItems([]); setLoading(true); setCriteria(initialCriteria); setUserAlbum(album); setSection("custom"); }}><Icon name="albums" /><strong>{album.name}</strong><span>{count.format(album.count)} items</span></button>)}</section>}<div className="phAlbumGrid">{metadataLoading ? Array.from({ length: 8 }, (_, n) => <div className="phAlbumSkeleton" key={n} />) : trips.slice(0, albumLimit).map((trip) => <article className="phAlbum" key={trip.trip_name}><button className="phAlbumCover" type="button" onClick={() => section === "memories" ? openMemory(trip) : update({ trip: trip.trip_name, query: "", dateFrom: "", dateTo: "" })}>{trip.cover ? <PhotoImage item={trip.cover} /> : <Icon name="albums" />}{section === "memories" ? <span className="phMemoryPlay"><Icon name="play" /></span> : null}</button><h2>{cleanTrip(trip.trip_name)}</h2><p>{count.format(trip.count)} photos · {labelDate(trip.latest_date, { month: "short", year: "numeric" })}</p><button className="phTextButton" type="button" disabled={Boolean(memoryLoading)} onClick={() => section === "memories" ? update({ trip: trip.trip_name, query: "", dateFrom: "", dateTo: "" }) : openMemory(trip)}>{memoryLoading === trip.trip_name ? "Opening…" : section === "memories" ? "Browse photos" : "Play memory"}</button></article>)}</div>{!metadataLoading ? <div className="phLoadMore" ref={albumSentinel} role="status"><span>{albumLimit < trips.length ? `Showing ${count.format(Math.min(albumLimit, trips.length))} of ${count.format(trips.length)} · Scroll for more` : `All ${count.format(trips.length)} albums shown`}</span></div> : null}</> : <>
@@ -585,7 +708,18 @@ export function PhotosLibrary({ initialSection = "photos" }: { initialSection?: 
           onPointerUp={e => { selectYear(years[Number(e.currentTarget.value)].year); setDragYear(null); }}
           onKeyUp={e => { if (dragYear !== null) { selectYear(years[dragYear].year); setDragYear(null); } }} />
       </aside>}
-    {chosen.length > 0 && <div className="phSelectionBar" role="toolbar" aria-label="Selected photo actions"><button className="phIconButton" type="button" aria-label="Clear selection" onClick={() => setChosen([])}><Icon name="close" /></button><strong>{chosen.length} selected</strong><button className="phTextButton" type="button" onClick={() => setChosen([...new Map([...chosen,...visible].map(p => [p.id,p])).values()].slice(0,200))}>Select loaded</button><span className="phSelectionSpacer" />{section !== "trash" && <button className="phIconButton" type="button" aria-label="Add selected photos to favourites" onClick={() => { setFavourites(old => [...new Map([...old,...chosen].map(p => [p.id,p])).values()]); setActionNotice("Added to favourites in this browser"); }}><Icon name="star" /></button>}{section !== "trash" && <button className="phIconButton" type="button" aria-label="Add selected photos to album" onClick={() => setActionDialog({action:"album",items:chosen})}><Icon name="plus" /></button>}<button className="phIconButton" type="button" aria-label="Share selected photos" onClick={() => setActionDialog({action:"share",items:chosen})}><Icon name="share" /></button><a className="phIconButton" href={selectionDownloadUrl(chosen.map(p=>p.id))} download aria-label="Download selected originals"><Icon name="download" /></a><button className="phIconButton" type="button" aria-label={section === "trash" ? "Restore selected photos" : "Move selected photos to Bin"} onClick={() => setActionDialog({action:section === "trash" ? "restore" : "trash",items:chosen})}><Icon name={section === "trash" ? "undo" : "trash"} /></button></div>}
+    {chosen.length > 0 && <div className="phSelectionBar" role="toolbar" aria-label="Selected photo actions">
+      <button className="phIconButton" type="button" aria-label="Clear selection" onClick={() => setChosen([])}><Icon name="close" /></button>
+      <strong>{chosen.length} selected</strong>
+      <button className="phTextButton" type="button" onClick={() => setChosen([...new Map([...chosen,...visible].map(p => [p.id,p])).values()].slice(0,200))}>Select loaded</button>
+      <span className="phSelectionSpacer" />
+      {section !== "trash" && <button className="phIconButton" type="button" aria-label="Add selected photos to favourites" onClick={() => { setFavourites(old => [...new Map([...old,...chosen].map(p => [p.id,p])).values()]); setActionNotice("Added to favourites in this browser"); }}><Icon name="star" /></button>}
+      {section !== "trash" && <button className="phIconButton" type="button" aria-label="Add selected photos to album" onClick={() => setActionDialog({action:"album",items:chosen})}><Icon name="plus" /></button>}
+      <button className="phIconButton" type="button" aria-label="Share selected photos" onClick={() => setActionDialog({action:"share",items:chosen})}><Icon name="share" /></button>
+      <a className="phIconButton" href={selectionDownloadUrl(chosen.map(p=>p.id))} download aria-label="Download selected originals"><Icon name="download" /></a>
+      <button className="phIconButton" type="button" aria-label={section === "trash" ? "Restore selected photos" : "Move selected photos to Bin"} onClick={() => setActionDialog({action:section === "trash" ? "restore" : "trash",items:chosen})}><Icon name={section === "trash" ? "undo" : "trash"} /></button>
+      {section === "trash" && <button className="phDangerButton" type="button" onClick={() => setActionDialog({action:"permanent_delete",items:chosen})}>Delete permanently</button>}
+    </div>}
     {actionNotice && <div className="phActionToast" role="status"><span>{actionNotice}</span>{undoIds.length > 0 && <button className="phTextButton" type="button" onClick={async () => { try { await photoOperation("batch",{ids:undoIds,action:"restore"}); completeAction("restore",undoIds); } catch(e) { setActionNotice(errorMessage(e)); } }}>Undo</button>}<button className="phTextButton" type="button" aria-label="Dismiss notification" onClick={() => { setActionNotice(""); setUndoIds([]); }}>×</button></div>}
     {actionDialog && <PhotoActionDialog {...actionDialog} onClose={() => setActionDialog(null)} onDone={completeAction} />}
     {editing && <PhotoEditor item={editing} onClose={() => setEditing(null)} />}

@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_FACE_MODEL = "buffalo_l"
 DEFAULT_FACE_DET_SIZE = (640, 640)
-DEFAULT_FACE_DET_SCORE = 0.45
+DEFAULT_FACE_DET_SCORE = 0.6
 DEFAULT_FACE_MIN_BOX_RATIO = 0.01
 DEFAULT_FACE_MAX_EDGE = 2048
 DEFAULT_FACE_EMBEDDING_DIM = 512
@@ -37,6 +37,7 @@ class FaceAnalyzer:
         min_det_score: float = DEFAULT_FACE_DET_SCORE,
         min_box_ratio: float = DEFAULT_FACE_MIN_BOX_RATIO,
         max_edge: int = DEFAULT_FACE_MAX_EDGE,
+        min_face_pixels: int = 32,
         root: str | None = None,
     ) -> None:
         self.app = app
@@ -45,6 +46,7 @@ class FaceAnalyzer:
         self.min_det_score = float(min_det_score)
         self.min_box_ratio = float(min_box_ratio)
         self.max_edge = max(int(max_edge), 0)
+        self.min_face_pixels = min_face_pixels
         self.root = root or os.environ.get("INSIGHTFACE_HOME") or None
 
     def _load_app(self) -> Any:
@@ -102,6 +104,8 @@ class FaceAnalyzer:
         if box_width <= 0.0 or box_height <= 0.0:
             return None
         if min(box_width, box_height) < self.min_box_ratio:
+            return None
+        if min(box_width * width, box_height * height) < self.min_face_pixels:
             return None
         try:
             embedding = np.asarray(face.embedding, dtype=np.float64)

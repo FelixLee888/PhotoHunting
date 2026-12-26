@@ -5,6 +5,7 @@ from datetime import datetime
 import logging
 import math
 import threading
+from time import monotonic
 from typing import Any, Mapping
 import weakref
 
@@ -89,9 +90,65 @@ class _CentroidMatrix:
         return self._ids[index], float(similarities[index])
 
 
+class _NamedFaceGallery:
+    """Bounded pose-diverse examples; scoring is per identity, not per sample."""
+
+    def __init__(self, groups: dict[str, list[list[float]]]) -> None:
+        self.ids = list(groups)
+        vectors: list[list[float]] = []
+        owners: list[int] = []
+        for owner, person_id in enumerate(self.ids):
+            values = np.asarray(groups[person_id], dtype=np.float32)
+            if not len(values):
+                continue
+            # Begin at a central example, then cover distinct poses/appearances.
+            chosen = int(np.argmax(values @ np.mean(values, axis=0)))
+            nearest = values @ values[chosen]
+            selected = [chosen]
+            for _ in range(min(23, len(values) - 1)):
+                chosen = int(np.argmin(nearest))
+                if nearest[chosen] >= 0.995:
+                    break
+                selected.append(chosen)
+                nearest = np.maximum(nearest, values @ values[chosen])
+            vectors.extend(values[selected].tolist())
+            owners.extend([owner] * len(selected))
+        self.vectors = np.asarray(vectors, dtype=np.float32).reshape(-1, FACE_EMBEDDING_DIM)
+        self.owners = np.asarray(owners, dtype=np.int32)
+
+    def best(self, vector: list[float]) -> tuple[str | None, float, float]:
+        if not len(self.vectors):
+            return None, -1.0, -1.0
+        similarities = self.vectors @ np.asarray(vector, dtype=np.float32)
+        scores = np.full(len(self.ids), -1.0, dtype=np.float32)
+        np.maximum.at(scores, self.owners, similarities)
+        best = int(np.argmax(scores))
+        score = float(scores[best])
+        scores[best] = -1.0
+        return self.ids[best], score, float(np.max(scores))
+
+
+def _load_named_gallery(db: Session) -> _NamedFaceGallery:
+    groups: dict[str, list[list[float]]] = {}
+    rows = db.execute(
+        select(FaceDetection.person_id, FaceDetection.embedding)
+        .join(Person, Person.id == FaceDetection.person_id)
+        .join(MediaItem, MediaItem.id == FaceDetection.media_id)
+        .where(Person.name.is_not(None), MediaItem.deleted_at.is_(None), FaceDetection.det_score >= 0.65)
+        .order_by(FaceDetection.person_id, FaceDetection.id)
+    )
+    for person_id, embedding in rows:
+        unit = _stored_unit_vector(embedding)
+        if unit is not None:
+            groups.setdefault(person_id, []).append(unit)
+    return _NamedFaceGallery(groups)
+
+
 @dataclass
 class _FaceIndexState:
     matrix: _CentroidMatrix
+    gallery: _NamedFaceGallery | None = None
+    gallery_loaded_at: float = 0.0
 
 
 _INDEX_LOCK = threading.RLock()
@@ -214,6 +271,9 @@ def _ensure_index(db: Session, engine: Any) -> _FaceIndexState:
     if state is None:
         state = _FaceIndexState(matrix=_load_matrix(db))
         _INDEXES[engine] = state
+    if state.gallery is None or monotonic() - state.gallery_loaded_at > 120:
+        state.gallery = _load_named_gallery(db)
+        state.gallery_loaded_at = monotonic()
     return state
 
 
@@ -231,7 +291,7 @@ def _compute_centroid(db: Session, person_id: str) -> list[float] | None:
     return np.mean(np.asarray(vectors, dtype=np.float64), axis=0).tolist()
 
 
-def _refresh_people_stats(db: Session, person_ids: set[str]) -> None:
+def _refresh_people_stats(db: Session, person_ids: set[str], *, preserve_empty: bool = False) -> None:
     now = datetime.utcnow()
     for person_id in person_ids:
         person = db.get(Person, person_id)
@@ -246,6 +306,14 @@ def _refresh_people_stats(db: Session, person_ids: set[str]) -> None:
         count = int(row[0] or 0)
         media_count = int(row[1] or 0)
         if count == 0:
+            if preserve_empty:
+                person.face_count = 0
+                person.media_count = 0
+                person.cover_media_id = None
+                person.cover_bbox = []
+                person.centroid = []
+                person.updated_at = now
+                continue
             db.delete(person)
             continue
         person.face_count = count
@@ -273,8 +341,9 @@ def replace_media_faces(
 ) -> FaceStoreResult:
     """Replace face detections for one media item and cluster them into people.
 
-    Existing clusters are matched by cosine similarity against their running
-    mean embedding. The caller owns the transaction and must commit.
+    Clusters match by cosine similarity to their running mean. Named groups
+    also supply conservative, pose-diverse exemplar matches. The caller owns
+    the transaction and must commit.
     """
     match_threshold = DEFAULT_FACE_MATCH_THRESHOLD if threshold is None else float(threshold)
     faces = _validate_faces(raw_faces, min_det_score=min_det_score)
@@ -367,6 +436,16 @@ def replace_media_faces(
             for face in faces:
                 embedding = face["embedding"]
                 best_id, best_similarity = matrix.best(embedding)
+                if state.gallery is not None:
+                    named_id, named_similarity, runner_up = state.gallery.best(embedding)
+                    # Never lower the existing threshold or prefer a name merely
+                    # because it is named. Extra exemplar matches need stronger
+                    # evidence and separation from competing identities/clusters.
+                    if (named_id and named_similarity >= max(match_threshold, 0.60)
+                            and named_similarity - runner_up >= 0.05
+                            and (named_id == best_id or named_similarity - best_similarity >= 0.05)
+                            and db.get(Person, named_id) is not None):
+                        best_id, best_similarity = named_id, named_similarity
                 person = db.get(Person, best_id) if best_id else None
                 if best_id and person is None:
                     matrix.remove(best_id)
@@ -460,6 +539,9 @@ def merge_people(db: Session, target: Person, source: Person) -> Person:
                     state.matrix.remove(target.id)
             _refresh_people_stats(db, {target.id})
             db.flush()
+            # Manual merges add confirmed appearance examples immediately.
+            if state is not None:
+                state.gallery = None
         except Exception:
             _INDEXES.pop(engine, None)
             raise
@@ -480,6 +562,27 @@ def delete_person(db: Session, person: Person) -> None:
         except Exception:
             _INDEXES.pop(engine, None)
             raise
+
+
+def reject_media_faces(
+    db: Session, media_id: str, face_ids: list[str], *, preserve_empty: bool = False,
+) -> int:
+    """Remove only reviewed false positives; never reassign surviving identities."""
+    with _INDEX_LOCK:
+        rows = db.execute(select(FaceDetection).where(
+            FaceDetection.media_id == media_id, FaceDetection.id.in_(face_ids),
+        )).scalars().all()
+        touched = {row.person_id for row in rows if row.person_id}
+        for row in rows:
+            db.delete(row)
+        db.flush()
+        for person_id in touched:
+            centroid = _compute_centroid(db, person_id)
+            if centroid is not None:
+                db.get(Person, person_id).centroid = centroid
+        _refresh_people_stats(db, touched, preserve_empty=preserve_empty)
+        invalidate_face_index(db)
+        return len(rows)
 
 
 def clean_person_name(value: str | None, *, max_length: int = 80) -> str | None:
